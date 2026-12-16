@@ -10127,6 +10127,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try { return {ok:true, model:'dexi-local', text:runNativeIntent(intent,{tasks,pomodoro:dexiPomodoro})}; }
       catch (err) { return {ok:false,error:err?.message || 'Could not run the task or timer command.'}; }
     }
+    // The routing parse may be on a different day, even changing whether
+    // a local time exists. Resolve direct batches from the owned message.
+    const directBatch = batch && !batch.followup;
+    const batchAt = directBatch ? submitted()?.createdAt : null;
+    if (directBatch && !Number.isSafeInteger(batchAt)) return {ok:false,error:'Please send a fresh task request.'};
     if (st.aiRequestId) { ai.cancel(st.aiRequestId); clearSkillAsks(st.id); }
     const controller = new AbortController();
     st.nativeAbort?.abort();
@@ -10145,8 +10150,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
         });
       }
       if (batch) {
+        const resolved = directBatch ? nativeTaskBatch.parseBatch(text, batchAt) : batch;
+        if (!resolved) return {ok:false,error:'Please send a fresh task request.'};
         const result = await nativeTaskBatch.executeBatch({
-          batch, messages:chatMessages, live, tasks,
+          batch:resolved, messages:chatMessages, tasks,
+          live:()=>live() && (!directBatch || submitted()?.createdAt === batchAt),
           confirm:async (title,detail) => (await askSkill(st,{skill:'manage_tasks',args:{action:'add-many'},why:'',tier:2},
             {once:true,reqId,copy:{label:title,desc:detail,what:title,why:''}})).allow,
         });

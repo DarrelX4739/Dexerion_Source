@@ -1258,7 +1258,7 @@ test('a direct single-task command preserves literal titles and refuses dependen
 // Exercise main-process append, sidebar preview/submit and the disk-backed
 // Tasks adapter together. Only the window, chat notifications and AI status
 // are stand-ins. Advance the fake clock between the two IPC calls.
-function offlineSidebar(t) {
+function offlineSidebar(t, approve = () => false) {
   const zone = process.env.TZ;
   process.env.TZ = 'Australia/Sydney';
   t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
@@ -1271,7 +1271,12 @@ function offlineSidebar(t) {
   const st = {accountId:'personal'}, frame = {url:'file:///fixture-shell'};
   const event = {senderFrame:frame, sender:{mainFrame:frame, isDestroyed:()=>false}};
   const ipc = new Map(), directSidebarActions = load('./dexi-direct-sidebar');
+  const offers = [];
   const deps = {
+    askSkill:async (_st, _skill, {copy}) => {
+      offers.push(copy.desc);
+      return {allow:await approve()};
+    },
     require:load, ipcMain:{handle:(name, fn)=>ipc.set(name, fn)},
     Aof:()=>({st,A}), aiUiPrefs:()=>({}), saveAcc() {}, broadcastChats() {},
     needChrome:()=>({st,shell:true}), isTabReadShell:()=>true, nativeShellUrl:frame.url,
@@ -1303,7 +1308,7 @@ function offlineSidebar(t) {
     return {message, run:(extra={})=>invoke({...preview, text, preview:false, chatId:chat.id,
       messageId:message.id, reqId:'req', createdAt:1, ...extra})};
   }
-  return {submit, pomodoro, calls, read:()=>profile.loadAccountData(st.accountId).tasks};
+  return {submit, pomodoro, calls, offers, profile, messages:chat.messages, read:()=>profile.loadAccountData(st.accountId).tasks};
 }
 
 const offlineAdd = 'Add a task to pack reeds tomorrow at 09:00 high priority';
@@ -1379,4 +1384,110 @@ test('offline non-action, ambiguous titles and one-off Focus remain independent'
     ['work',true,40,10,'rain',[...saved.blocklist,'video.test']]);
   assert.deepEqual(f.pomodoro.savedConfig(), saved);
   assert.deepEqual(f.read(), rows);
+});
+
+const offlineBatch = 'Add a task to pack reeds tomorrow at 09:00, and add another task to pack music today at 23:59.';
+for (const [at, tomorrow, offset] of [
+  ['2032-12-31T23:59:59+11:00','2033-01-01','+11:00'],
+  ['2033-01-01T00:00:01+11:00','2033-01-02','+11:00'],
+  ['2026-10-03T23:59:59+10:00','2026-10-04','+11:00'],
+  ['2026-04-04T23:59:59+11:00','2026-04-05','+10:00'],
+]) test('offline batch offers and saves the Sydney message dates at '+at, async t => {
+  let before;
+  const f = offlineSidebar(t, () => {
+    before = [f.read(), f.calls.length];
+    t.mock.timers.tick(30000);
+    return true;
+  });
+  t.mock.timers.setTime(Date.parse(at));
+  const request = await f.submit(offlineBatch);
+  t.mock.timers.tick(2000);
+  const result = await request.run();
+  const today = at.slice(0,10);
+  const rows = f.read();
+  assert.deepEqual(before, [[],0]);
+  assert.deepEqual([f.offers, rows.map(r=>[r.title,r.dueMs])], [
+    ['1. pack reeds · '+tomorrow+' at 09:00  •  2. pack music · '+today+' at 23:59'],
+    [['pack reeds', Date.parse(tomorrow+'T09:00:00'+offset)],
+     ['pack music', Date.parse(today+'T23:59:00'+at.slice(-6))]],
+  ]);
+  assert.match(result.text, /Added 2 tasks/);
+  assert.ok(rows.every(r=>r.createdAt===Date.now()));
+  assert.equal(tasks.reminderKind(rows[1],Date.now()), today==='2033-01-01' ? null : 'due');
+  assert.equal((await request.run()).ok,false);
+  assert.equal(f.offers.length,1);
+  assert.deepEqual(f.read(), rows);
+});
+
+test('offline batch rejects invalid, stale and displaced requests before offering', async t => {
+  const f = offlineSidebar(t);
+  for (const stamp of [undefined, NaN, Date.now()+1, Date.now()-120001, String(Date.now()), Date.now()-0.5]) {
+    const request = await f.submit(offlineBatch);
+    request.message.createdAt = stamp;
+    assert.equal((await request.run()).ok,false,String(stamp));
+  }
+  const displaced = await f.submit(offlineBatch);
+  const latest = await f.submit(offlineBatch);
+  assert.equal((await displaced.run()).ok,false);
+  for (const extra of [{accountId:'work'}, {chatId:'B'}, {text:offlineBatch.replace('09','10')}])
+    assert.equal((await latest.run(extra)).ok,false);
+  t.mock.timers.tick(120001);
+  assert.equal((await latest.run()).ok,false);
+  assert.deepEqual(f.offers,[]);
+  assert.deepEqual(f.read(),[]);
+  assert.deepEqual(f.calls,[]);
+});
+
+for (const outcome of ['decline','expire','replace','restamp','save failure'])
+  test('offline batch cannot claim a write after '+outcome, async t => {
+    const f = offlineSidebar(t, async () => {
+      if (outcome==='expire') t.mock.timers.tick(120001);
+      if (outcome==='replace') await f.submit(offlineBatch);
+      if (outcome==='restamp') request.message.createdAt = Date.now();
+      if (outcome==='save failure') f.profile.saveTasks = () => false;
+      return outcome!=='decline';
+    });
+    const request = await f.submit(offlineBatch);
+    t.mock.timers.tick(2000);
+    const result = await request.run();
+    if (outcome==='decline') assert.equal(result.text,'No tasks were added.');
+    else if (outcome==='save failure') assert.equal(result.ok,false);
+    else assert.equal(result.cancelled,true);
+    assert.equal((await request.run()).ok,false);
+    assert.deepEqual(f.offers,['1. pack reeds · 2033-01-01 at 09:00  •  2. pack music · 2032-12-31 at 23:59']);
+    assert.deepEqual(f.read(),[]);
+    assert.deepEqual(f.calls,[]);
+  });
+
+test('offline batch keeps the original draft calendar and literal dates on follow-up', async t => {
+  const f = offlineSidebar(t, () => true);
+  f.messages.push({role:'user',text:offlineBatch.replace('today','2033-01-08'),createdAt:Date.now()},
+    {role:'model',text:'Two tasks proposed'});
+  t.mock.timers.tick(2000);
+  const request = await f.submit(followup);
+  assert.equal((await request.run()).ok,true);
+  assert.deepEqual(f.offers,['1. pack reeds · 2033-01-01 at 09:00  •  2. pack music · 2033-01-08 at 23:59']);
+  assert.deepEqual(f.read().map(r=>r.dueMs),[Date.parse('2033-01-01T09:00:00+11:00'),Date.parse('2033-01-08T23:59:00+11:00')]);
+});
+
+for (const [at, valid] of [['2026-10-02',true],['2026-10-03',false]])
+  test('offline batch validates the requested Sydney spring gap against '+at, async t => {
+    const f = offlineSidebar(t, () => true);
+    t.mock.timers.setTime(Date.parse(at+'T23:59:59+10:00'));
+    const request = await f.submit(offlineBatch.replace('09:00','02:30').replace('today','2026-10-08'));
+    t.mock.timers.tick(2000);
+    const result = await request.run();
+    if (valid) {
+      assert.deepEqual(f.offers,['1. pack reeds · 2026-10-03 at 02:30  •  2. pack music · 2026-10-08 at 23:59']);
+      assert.deepEqual(f.read().map(r=>r.dueMs),[Date.parse('2026-10-03T02:30:00+10:00'),Date.parse('2026-10-08T23:59:00+11:00')]);
+    } else {
+      assert.match(result.text,/No tasks were added/);
+      assert.deepEqual(f.offers,[]);
+      assert.deepEqual(f.read(),[]);
+    }
+  });
+
+test('offline batch never reports success for a short write result', async () => {
+  await assert.rejects(batch.executeBatch({batch:batch.parseBatch(offlineBatch, Date.parse('2032-12-31T12:00Z')),
+    live:()=>true, confirm:()=>true, tasks:()=>[{title:'pack reeds'}]}), /Could not verify/);
 });
