@@ -351,3 +351,176 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
   byId('memsaver').checked=true;
   assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver');
 });
+
+// Search engine selector in concurrent Settings documents.
+const tick=require('node:timers/promises').setImmediate;
+function engineFixture(t){
+  const store={searchEngine:'google'}, writes=[];
+  function open(){
+    const w=new JSDOM(html,{url:'https://settings.invalid/',pretendToBeVisual:true,runScripts:'outside-only'}).window;
+    t.after(()=>w.close());
+    const d=w.document, se=d.getElementById('se'), saved=d.getElementById('saved');
+    let focus=false,hidden=false;
+    d.hasFocus=()=>focus;
+    Object.defineProperty(d,'hidden',{get:()=>hidden});
+    const reads=[],saves=[];
+    w.dexerion={on(){},async invoke(k,patch){
+      if(k==='dex:settings'){
+        const request=Promise.withResolvers();
+        reads.push(request);
+        return request.promise;
+      }
+      if(k==='dex:settings-save'){
+        if('showBookmarksBar' in patch)return {...store,...patch};
+        assert.deepEqual(Object.keys(patch),['searchEngine']);
+        const request=Promise.withResolvers();
+        saves.push({...request,commit(){
+          store.searchEngine=patch.searchEngine;
+          writes.push(store.searchEngine);
+          request.resolve({...store});
+        }});
+        return request.promise;
+      }
+      return ({'dex:logins':[],'dex:default-status':{supported:false},'dex:ai-status':{hasKey:false},'dex:ai-memory-list':[],'dex:update-status':{supported:false},'dex:memory':new Promise(()=>{})})[k]??null;
+    }};
+    for(const script of d.querySelectorAll('script:not([src])'))w.eval(script.textContent);
+    return {se,saved,reads,saves,close:()=>w.close(),
+      async reply(index=-1,value=store.searchEngine){reads.at(index).resolve({searchEngine:value});await tick();},
+      focus(value=true){focus=value;w.dispatchEvent(new w.Event(value?'focus':'blur'));},
+      visible(value){hidden=!value;d.dispatchEvent(new w.Event('visibilitychange'));},
+      page(value){w.dispatchEvent(new w.Event(value?'pageshow':'pagehide'));},
+      select(value){se.value=value;se.dispatchEvent(new w.Event('change'));},
+      async commit(value){this.select(value);saves.at(-1).commit();await tick();}
+    };
+  }
+  return {store,writes,open};
+}
+test('two windows, rapid peer commits, no background or duplicate reads, reopen',async t=>{
+  const f=engineFixture(t),a=f.open(),b=f.open();
+  await a.reply();await b.reply();
+  await a.commit('bing');await a.commit('duckduckgo');
+  b.visible(false);b.focus();b.focus(false);b.visible(true);b.visible(true);
+  assert.equal(b.reads.length,1);
+  b.focus();b.visible(true);b.focus();await b.reply();b.focus();
+  assert.equal(b.reads.length,2);
+  assert.equal(b.se.value,'duckduckgo');assert.equal(b.saved.textContent,'');
+  b.close();a.close();const c=f.open();await c.reply();
+  assert.equal(c.se.value,'duckduckgo');assert.deepEqual(f.writes,['bing','duckduckgo']);
+});
+test('reversed visits, delayed mount and pagehide cannot replay an older value',async t=>{
+  const b=engineFixture(t).open();
+  b.focus();b.focus(false);b.focus();assert.equal(b.reads.length,1);
+  await b.reply(0,'google');await b.reply(1,'duckduckgo');assert.equal(b.se.value,'duckduckgo');
+  b.focus(false);b.focus();b.page(false);await b.reply(2,'google');
+  assert.equal(b.se.value,'duckduckgo');
+  b.focus();assert.equal(b.reads.length,3);b.page(true);await b.reply(3,'bing');
+  assert.equal(b.se.value,'bing');assert.equal(b.saves.length,0);
+});
+test('local pending edit retires stale reads and coalesces activation until settled',async t=>{
+  const f=engineFixture(t),a=f.open(),b=f.open();await a.reply();await b.reply();
+  b.focus();b.select('bing');b.focus(false);b.focus();b.focus();
+  await b.reply(1,'google');assert.equal(b.se.value,'bing');assert.equal(b.reads.length,2);
+  b.saves[0].commit();await a.commit('duckduckgo');await tick();
+  assert.equal(b.reads.length,3);assert.equal(b.saved.textContent,'Saved');
+  await b.reply();assert.equal(b.se.value,'duckduckgo');assert.equal(b.saved.textContent,'Saved');
+  assert.deepEqual(f.writes,['bing','duckduckgo']);
+});
+test('failed recovery read restores peer commit and preserves error through refresh',async t=>{
+  const f=engineFixture(t),a=f.open(),b=f.open();await a.reply();await b.reply();
+  await a.commit('bing');b.focus();await b.reply();
+  b.select('google');b.saves[0].reject(Error('Could not save'));await tick();
+  b.focus(false);b.focus();assert.equal(b.reads.length,3);
+  b.reads[2].reject(Error('unavailable'));await tick();
+  assert.equal(b.se.value,'bing');assert.equal(b.saved.textContent,'Could not save');
+  await b.reply();assert.equal(b.saved.textContent,'Could not save');assert.deepEqual(f.writes,['bing']);
+});
+test('superseded recovery and save replies cannot replace current feedback or selection',async t=>{
+  const f=engineFixture(t),b=f.open();await b.reply();b.focus();await b.reply();
+  b.select('bing');b.saves[0].reject(Error('obsolete'));await tick();
+  await b.commit('duckduckgo');await b.reply(2,'google');
+  assert.equal(b.se.value,'duckduckgo');assert.equal(b.saved.textContent,'Saved');
+  b.select('bing');b.select('google');b.saves[3].reject(Error('current'));await tick();
+  assert.equal(b.reads.length,3);b.saves[2].resolve({searchEngine:'bing'});await tick();
+  await b.reply(3,'duckduckgo');
+  assert.equal(b.se.value,'duckduckgo');assert.equal(b.saved.textContent,'current');
+});
+test('page restoration ignores feedback from a retired save and reads the committed engine',async t=>{
+  const f=engineFixture(t),b=f.open();await b.reply();b.focus();await b.reply();
+  b.select('bing');b.page(false);b.page(true);b.saves[0].commit();await tick();
+  assert.equal(b.saved.textContent,'');assert.equal(b.reads.length,3);
+  await b.reply();assert.equal(b.se.value,'bing');
+});
+test('failed activation read is silent and another profile remains independent',async t=>{
+  const f=engineFixture(t),other=engineFixture(t),a=f.open(),b=other.open();await a.reply();await b.reply();
+  await a.commit('bing');b.focus();b.reads[1].reject(Error('offline'));await tick();
+  b.focus();assert.equal(b.reads.length,2);assert.equal(b.saved.textContent,'');
+  b.focus(false);b.focus();await b.reply();assert.equal(b.se.value,'google');
+  assert.deepEqual(other.writes,[]);
+});
+test('100 returns while stalled keep one request and at most one foreground catch-up',async t=>{
+  const f=engineFixture(t),b=f.open();await b.reply();b.focus();
+  for(let i=0;i<100;i++){b.focus(false);b.focus();b.visible(true);b.focus();}
+  assert.equal(b.reads.length,2);
+  await b.reply(1,'bing');assert.equal(b.se.value,'google');assert.equal(b.reads.length,3);
+  await b.reply(2,'duckduckgo');assert.equal(b.se.value,'duckduckgo');
+  b.focus(false);b.focus();b.focus(false);b.focus();b.visible(false);
+  await b.reply(3,'google');assert.equal(b.reads.length,4);assert.equal(b.se.value,'duckduckgo');
+  assert.deepEqual(f.writes,[]);
+});
+test('older committed Bing reply remains available after newer failure and unavailable read',async t=>{
+  const f=engineFixture(t),b=f.open();await b.reply();b.focus();await b.reply();
+  b.select('bing');f.store.searchEngine='bing';b.select('duckduckgo');
+  b.saves[1].reject(Error('Could not save'));await tick();
+  for(let i=0;i<100;i++){b.focus(false);b.focus();}
+  assert.equal(b.reads.length,2);assert.equal(b.saved.textContent,'Could not save');
+  b.saves[0].resolve({...f.store});await tick();
+  assert.equal(b.reads.length,3);b.reads[2].reject(Error('unavailable'));await tick();
+  assert.equal(b.se.value,'bing');assert.equal(b.saved.textContent,'Could not save');
+  assert.equal(b.saves.length,2);
+});
+test('newest success survives old accepted reply or rejection',async t=>{
+  for(const reject of [false,true]){
+    const b=engineFixture(t).open();await b.reply();
+    b.select('bing');await b.commit('duckduckgo');
+    if(reject)b.saves[0].reject(Error('old'));else b.saves[0].resolve({searchEngine:'bing'});
+    await tick();assert.equal(b.se.value,'duckduckgo');assert.equal(b.saved.textContent,'Saved');
+    assert.equal(b.reads.length,1);
+  }
+});
+test('bookmarks bar owns its message during both delayed save and error recovery',async t=>{
+  for(const timing of ['pending','recovering','success']){
+    const b=engineFixture(t).open();await b.reply();b.focus();await b.reply();b.select('bing');
+    if(timing==='recovering'){b.saves[0].reject(Error('old'));await tick();}
+    const bar=b.se.ownerDocument.getElementById('bar');bar.click();await tick();
+    assert.equal(b.saved.textContent,'Saved');assert.equal(bar.checked,true);
+    const timer=b.saved._x;
+    if(timing==='pending')b.saves[0].reject(Error('late'));
+    if(timing==='success')b.saves[0].commit();
+    await tick();
+    if(timing!=='success')await b.reply(2,'google');
+    assert.equal(b.saved.textContent,'Saved');assert.equal(b.saved._x,timer);
+    assert.equal(b.se.value,timing==='success'?'bing':'google');
+    assert.equal(b.saves.length,1);
+  }
+});
+test('closed or hidden pages do not start recovery or catch-up',async t=>{
+  for(const close of [false,true]){
+    const b=engineFixture(t).open();await b.reply();b.focus();await b.reply();
+    b.select('bing');b.focus(false);b.focus();b.visible(false);
+    if(close){b.page(false);b.close();}
+    b.saves[0].reject(Error('unavailable'));await tick();assert.equal(b.reads.length,2);
+    if(!close){
+      b.visible(true);assert.equal(b.reads.length,3);assert.equal(b.se.value,'google');
+      b.reads[2].reject(Error('unavailable'));await tick();
+      assert.equal(b.se.value,'google');assert.equal(b.saved.textContent,'');
+    }
+  }
+});
+test('peer commits during uninterrupted focus are sampled on next return only',async t=>{
+  const f=engineFixture(t),a=f.open(),b=f.open();await a.reply();await b.reply();
+  b.focus();await a.commit('bing');await b.reply(1,'google');
+  for(let i=0;i<100;i++){b.focus();b.visible(true);}
+  assert.equal(b.reads.length,2);assert.equal(b.se.value,'google');
+  b.focus(false);b.focus();await b.reply();assert.equal(b.se.value,'bing');
+  assert.equal(b.reads.length,3);assert.deepEqual(f.writes,['bing']);
+});

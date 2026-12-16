@@ -670,7 +670,76 @@ async function initDownloadRule() {
 initDownloadRule();
 
 (async()=>{
+  // One read at a time, including initial load and recovery. A new visit
+  // during a read needs only one follow-up, and only while still focused.
+  const engine=document.getElementById('se'), engineToast=document.getElementById('saved');
+  let retired=0, away=false, active=document.hasFocus()&&!document.hidden, visit=0;
+  let reading=true, due=false, pending=0, edit=0, accepted=0, committed, failed=false;
+  function leaveEngine(){
+    active=due=false;
+    visit++;
+  }
+  async function refreshEngine(){
+    if(!due||reading||pending||away||document.hidden||!document.hasFocus())return;
+    // A rejected edit may have settled while hidden. Restore the known
+    // commit even if this visit's read stalls or fails.
+    if(failed&&committed!==undefined)engine.value=committed;
+    reading=true;
+    due=false;
+    const request=visit;
+    const latest=await window.dexerion.invoke('dex:settings').catch(()=>null);
+    reading=false;
+    if(request===visit&&latest&&!document.hidden&&document.hasFocus()){
+      committed=latest.searchEngine;
+      engine.value=committed;
+    }
+    if(due)void refreshEngine();
+  }
+  function enterEngine(){
+    if(active||away||document.hidden||!document.hasFocus())return;
+    active=due=true;
+    void refreshEngine();
+  }
+  window.addEventListener('blur',leaveEngine);
+  window.addEventListener('focus',enterEngine);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){retired=edit;leaveEngine();}else enterEngine();
+  });
+  window.addEventListener('pagehide',()=>{retired=edit;away=true;leaveEngine();});
+  window.addEventListener('pageshow',()=>{if(away){away=false;enterEngine();}});
+  engine.onchange=async()=>{
+    // Each toast replaces its timer. An unrelated newer message owns that slot.
+    const message=engineToast._x, revision=++edit, searchEngine=engine.value;
+    const ownsFeedback=()=>revision===edit&&revision>retired&&engineToast._x===message;
+    visit++;
+    failed=due=false;
+    pending++;
+    try{
+      const saved=await window.dexerion.invoke('dex:settings-save',{searchEngine});
+      // An earlier success can still supply the rollback value for a later
+      // failure. It never owns that later edit's feedback or pending selection.
+      if(revision>accepted){
+        accepted=revision;
+        committed=saved?.searchEngine??searchEngine;
+        if(revision>retired&&(revision===edit||failed))engine.value=committed;
+      }
+      if(ownsFeedback())toast();
+    }catch(error){
+      if(revision!==edit)return;
+      failed=true;
+      if(revision>retired&&committed!==undefined)engine.value=committed;
+      if(ownsFeedback())toast(error.message||'Could not save your settings',true);
+      due=active;
+    }finally{
+      pending--;
+      if(due)void refreshEngine();
+    }
+  };
   const s=await window.dexerion.invoke('dex:settings');
+  reading=false;
+  if(!accepted)committed=s.searchEngine;
+  if(!away&&(!edit||failed))engine.value=committed;
+  if(due)void refreshEngine();
   const release=window.dexerion.invoke('dex:release-info').catch(()=>null);
   release.then(info=>{
     if(!info)return;
@@ -879,7 +948,6 @@ initDownloadRule();
       }
     }
   };
-  document.getElementById('se').value=s.searchEngine;
   document.getElementById('bar').checked=!!s.showBookmarksBar;
   document.getElementById('dl').value=s.downloadDir||'';
   document.getElementById('memsaver').checked=s.memorySaver!==false;
@@ -1111,7 +1179,7 @@ initDownloadRule();
     el.onchange=()=>saveField(key,get(),set);
   }
   for(const [id,key,type] of [
-    ['se','searchEngine'], ['bar','showBookmarksBar','flag'], ['dl','downloadDir'],
+    ['bar','showBookmarksBar','flag'], ['dl','downloadDir'],
     ['memsaver','memorySaver','flag'], ['memcap','memoryCapMB','number'], ['welcome','welcomeDaily','flag'],
   ]) bindField(id,key,type);
   for(const id of ['memsaver','memcap']) {
