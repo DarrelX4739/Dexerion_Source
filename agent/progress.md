@@ -526,3 +526,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-218:** Reviewed the Linux desktop-link test on E-dev `e4866e2`. It checks that each cold and warm link is reached, but not that it opens only once, in order, in the expected window. Recorded those as separate installed-test requirements. No actual launch, product or release change.
 
 - **DEXI-DEXERION-221:** Independent offline review of the expanded pinned-shortcut revision on E-dev `e4866e2` passed 43 shell tests and 13 separate interaction checks, including quick retry, modified clicks, focus, and rail layout changes. Wrok’s isolated browser checks are separate. This review did not land the change or verify an installed app.
+
+- **DEXI-DEXERION-222:** Verified the pinned-shortcut revision landed on E-dev `0124d6e`. Only the two reviewed files changed; prior offline evidence applies. All 74 workflows and S-Release are unchanged. No installed release checks were run.
