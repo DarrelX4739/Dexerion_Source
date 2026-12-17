@@ -1169,3 +1169,28 @@ test('Accounts treats pending renames per profile and settles an acknowledged na
   assert.equal(f.named(1),'Other independent rename');
   assert.equal(f.listCount(),2);
 });
+
+test('Recently Closed reports the open side effect and keeps Remove available after a failed save',async t=>{
+  const row={id:'00000000-0000-4000-8000-000000000001',url:'https://fixture.invalid/recent',title:'Fictional tab',closedAt:null};
+  const calls=[];
+  const d=await page(t,'recently-closed',async (key,...args)=>{
+    calls.push([key,...args]);
+    if(key==='dex:recently-closed-list')return [row];
+    if(key==='dex:recently-closed-restore')return {ok:false,reason:'opened-not-consumed'};
+    if(key==='dex:recently-closed-remove')return {ok:true};
+    throw Error(key);
+  });
+  const selected=d.querySelector('[data-entry-id]');
+  selected.querySelector('[data-action="restore"]').click();
+  await flush();
+  assert.match(d.querySelector('#message').textContent,/The tab reopened, but the Recently Closed entry couldn’t be removed/);
+  assert.equal(d.querySelector('[data-entry-id]'),selected);
+  const remove=selected.querySelector('[data-action="remove"]');
+  assert.equal(remove.hasAttribute('aria-disabled'),false);
+  remove.click();
+  await flush();
+  assert.equal(d.querySelector('[data-entry-id]'),null);
+  assert.deepEqual(calls,[
+    ['dex:recently-closed-list'],['dex:recently-closed-restore',row.id],['dex:recently-closed-remove',row.id],
+  ]);
+});

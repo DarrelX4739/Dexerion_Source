@@ -107,3 +107,30 @@ test('route ownership rejects private, preview, background, child, external and 
     assert.equal(fs.existsSync(f.accountDir('a')),false);
   }
 });
+
+test('Recently Closed distinguishes a reopened tab from a failed entry save',t=>{
+  const f=fixture(t);
+  f.frame.url='dexerion://recently-closed';
+  const id='00000000-0000-4000-8000-000000000001', url='https://fixture.invalid/recent';
+  const account=f.accData('a'), other=f.accData('b');
+  const row={id,url,title:'Fictional tab',closedAt:null};
+  account.closedTabs=[row];
+  other.closedTabs=[{...row,title:'Other account'}];
+  f.failOpen(true);
+  assert.deepEqual(f.invoke('recently-closed-restore',id),{ok:false,reason:'open-failed'});
+  assert.deepEqual(account.closedTabs,[row]);
+  f.failOpen(false);f.failClosed(true);
+  assert.deepEqual(f.invoke('recently-closed-restore',id),{ok:false,reason:'opened-not-consumed'});
+  assert.deepEqual(f.opened.at(-1),[9,url,false]);
+  assert.deepEqual(account.closedTabs,[row]);
+  const opened=f.opened.length;
+  assert.deepEqual(f.invoke('recently-closed-remove',id),{ok:false,reason:'write-failed'});
+  assert.equal(f.opened.length,opened);
+  f.failClosed(false);
+  assert.deepEqual(f.invoke('recently-closed-remove',id),{ok:true});
+  assert.deepEqual(account.closedTabs,[]);
+  assert.equal(f.opened.length,opened);
+  assert.deepEqual(f.invoke('recently-closed-restore',id),{ok:false,reason:'stale'});
+  assert.equal(f.opened.length,opened);
+  assert.deepEqual(other.closedTabs,[{...row,title:'Other account'}]);
+});

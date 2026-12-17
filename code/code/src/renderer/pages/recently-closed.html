@@ -335,6 +335,8 @@ async function mutate(action,id,button){
         render(restoreFocus?button:null);
         if(restoreFocus&&button!==latest)focusAfterPaint(input);
         await load();
+      }else if(action==='restore'&&result?.reason==='opened-not-consumed'){
+        announce('The tab reopened, but the Recently Closed entry couldn’t be removed. Use Remove to clear it without reopening.',true);
       }else{
         announce(action==='restore'?'The tab could not be reopened.':'The entry could not be removed.',true);
       }

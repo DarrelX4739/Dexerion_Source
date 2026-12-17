@@ -133,7 +133,8 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
       try { if(!newTab(st.id,entry.url,false)) return {ok:false,reason:'open-failed'}; }
       catch { return {ok:false,reason:'open-failed'}; }
     }
-    return persist(remaining) ? {ok:true} : {ok:false,reason:'write-failed'};
+    if (persist(remaining)) return {ok:true};
+    return {ok:false,reason:open?'opened-not-consumed':'write-failed'};
   }
   closed('dex:recently-closed-restore',(st,m,rows,save,id)=>consume(st,m,rows,save,id,true));
   closed('dex:recently-closed-remove',(st,m,rows,save,id)=>consume(st,m,rows,save,id,false));
