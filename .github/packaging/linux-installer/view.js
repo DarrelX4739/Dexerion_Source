@@ -195,7 +195,9 @@
         stepLabel('Complete');
         lead(info.preview ? 'Preview complete' : 'Dexerion is installed', info.preview
           ? 'Nothing was installed or changed on this computer.'
-          : 'Finish to open Dexerion now, or find it later in your applications menu.');
+          : readyWarning
+            ? 'Leave “Launch Dexerion” selected, then choose Finish to try opening it.'
+            : 'Finish to open Dexerion now, or find it later in your applications menu.');
         page.append(choose('Launch Dexerion', 'checkbox', !info.preview, info.preview));
         status(readyWarning).id = 'ready-status';
         primary.focus();

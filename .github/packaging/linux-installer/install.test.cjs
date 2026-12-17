@@ -166,3 +166,80 @@ test('a failed upgrade keeps the previous executable and reports the real error 
   await assert.rejects(install({...config, updateOnly:true, payload:config.payload+'.missing'}), {code:'ENOENT'});
   assert.equal(await fs.readFile(executable,'utf8'), 'app bytes');
 });
+
+const installerWarning = 'Dexerion is installed, but Setup could not add it to the application menu.';
+function setupSection(source, start, end) {
+  const first = source.indexOf(start);
+  const last = source.indexOf(end, first + start.length);
+  assert.ok(first >= 0 && last > first, 'Expected the Linux Setup source section');
+  return source.slice(first, last);
+}
+
+test('Linux Setup Ready does not promise an unavailable menu shortcut', async () => {
+  const { runInNewContext } = require('node:vm');
+  const source = await fs.readFile(path.join(__dirname, 'view.js'), 'utf8');
+  const show = setupSection(source, '  function show(stage) {', '  async function runBrowse');
+  function ready(readyWarning, preview = false) {
+    let heading, description, note, launch;
+    const primary = { focus() {} };
+    runInNewContext(show + "\nshow('ready');", {
+      current: null, readyWarning, info: { preview },
+      document: { body: { dataset: {} } }, page: { replaceChildren() {}, append() {} },
+      primary, back: {}, cancel: {}, close: {},
+      $: () => ({ setAttribute() {} }), icon: {}, stepLabel() {},
+      lead(title, detail) { heading = title; description = detail; },
+      status(text) { note = text; return {}; },
+      choose(label, type, checked, disabled) { launch = [label, type, checked, disabled]; },
+    });
+    return { heading, description, note, launch };
+  }
+  const partial = ready(installerWarning);
+  assert.equal(partial.heading, 'Dexerion is installed');
+  assert.equal(partial.note, installerWarning);
+  assert.doesNotMatch(partial.description, /menu/i);
+  assert.match(partial.description, /Finish to try opening it/);
+  assert.deepEqual(partial.launch, ['Launch Dexerion', 'checkbox', true, false]);
+  assert.match(ready('').description, /applications menu/);
+  assert.deepEqual(ready('', true).launch, ['Launch Dexerion', 'checkbox', false, true]);
+});
+
+test('Linux Setup Finish preserves a missing-menu warning when launch fails', async () => {
+  const { runInNewContext } = require('node:vm');
+  const main = await fs.readFile(path.join(__dirname, 'main.cjs'), 'utf8');
+  const view = await fs.readFile(path.join(__dirname, 'view.js'), 'utf8');
+  const finish = setupSection(main, "  handle('finish',", "  handle('minimize',");
+  const proceed = setupSection(view, '  async function proceed() {', "  primary.addEventListener('click', proceed);");
+  async function run({ warning, updating = false, succeeds = false, checked = true }) {
+    let finishHandler, launches = 0, closes = 0, detached = 0;
+    runInNewContext(finish, {
+      handle(_name, callback) { finishHandler = callback; },
+      result: { warning, executable: '/fictional/install/Dexerion.AppImage' },
+      updating, preview: false, home: '/fictional/home', process: { env: {} },
+      spawn() {
+        launches++;
+        return { once(name, callback) {
+          if (name === (succeeds ? 'spawn' : 'error')) queueMicrotask(() => callback(Error('Inert launch failure')));
+        }, unref() { detached++; } };
+      },
+      setImmediate(callback) { callback(); }, window: { close() { closes++; } },
+    });
+    const status = { textContent: warning }, launch = { checked };
+    await runInNewContext(proceed + '\nproceed();', {
+      queued: false, current: 'ready',
+      $: selector => selector === '#ready-status' ? status : launch,
+      window: { setup: { finish: finishHandler } },
+    });
+    return { text: status.textContent, checked: launch.checked, launches, closes, detached };
+  }
+  const partial = await run({ warning: installerWarning });
+  assert.equal(partial.text, 'Setup could not open Dexerion. ' + installerWarning);
+  assert.doesNotMatch(partial.text, /Open it from the application menu/);
+  assert.deepEqual([partial.checked, partial.launches, partial.closes], [false, 1, 0]);
+  const normal = await run({ warning: '' });
+  assert.match(normal.text, /Open it from the application menu/);
+  assert.match((await run({ warning: installerWarning, updating: true })).text, /Open it from the application menu/);
+  assert.deepEqual(await run({ warning: installerWarning, succeeds: true }),
+    { text: installerWarning, checked: true, launches: 1, closes: 1, detached: 1 });
+  assert.deepEqual(await run({ warning: installerWarning, checked: false }),
+    { text: installerWarning, checked: false, launches: 0, closes: 1, detached: 0 });
+});

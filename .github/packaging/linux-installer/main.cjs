@@ -145,7 +145,9 @@ async function boot() {
           child.once('spawn', () => { child.unref(); resolve(); });
         });
       } catch {
-        return { error: 'Dexerion is installed but could not be opened. Open it from the application menu.' };
+        return { error: !updating && result.warning
+          ? 'Setup could not open Dexerion. ' + result.warning
+          : 'Dexerion is installed but could not be opened. Open it from the application menu.' };
       }
     }
     setImmediate(() => window.close());
