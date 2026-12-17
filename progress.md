@@ -618,3 +618,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-268:** The window-close cleanup passed 59 offline checks. Closed windows release their remaining tabs in the fixtures without affecting surviving windows, canceled closes, or session restore. Awaiting exact landing; no installed memory savings were measured.
 
 - **DEXI-DEXERION-269:** Verified the window-close tab cleanup landed exactly as reviewed on E-dev `c71d4a4`. Both reviewed files match and the 59 scoped offline checks apply. S-Release and workflows are unchanged; installed memory use remains unmeasured.
+
+- **DEXI-DEXERION-270:** The History title fix passed 34 offline checks. It corrects the original retained visit’s stored title without delaying pending saves or rewriting deleted visits. Awaiting exact landing; installed behavior and live refresh of an already open History page were not verified.
