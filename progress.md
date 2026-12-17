@@ -616,3 +616,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-267:** Verified the browser-label patch landed exactly as reviewed on E-dev `6c331fb`. Both reviewed files match and the 47 offline checks apply. S-Release and workflows are unchanged; installed performance remains unmeasured.
 
 - **DEXI-DEXERION-268:** The window-close cleanup passed 59 offline checks. Closed windows release their remaining tabs in the fixtures without affecting surviving windows, canceled closes, or session restore. Awaiting exact landing; no installed memory savings were measured.
+
+- **DEXI-DEXERION-269:** Verified the window-close tab cleanup landed exactly as reviewed on E-dev `c71d4a4`. Both reviewed files match and the 59 scoped offline checks apply. S-Release and workflows are unchanged; installed memory use remains unmeasured.
