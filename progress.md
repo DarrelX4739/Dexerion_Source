@@ -600,3 +600,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-259:** Verified the Bookmarks folder edit fix landed exactly as reviewed on E-dev `552043b`. Only the four reviewed files changed; the 79 scoped offline checks apply. S-Release and workflows are unchanged; no installed browser test ran.
 
 - **DEXI-DEXERION-260:** The New Tab task due-date patch passed 20 offline checks. Date and overdue labels matched the original across the tested time zones while reusing formatters during each refresh. Awaiting exact landing; installed speed remains unmeasured.
+
+- **DEXI-DEXERION-261:** Verified the New Tab task due-date change landed exactly as reviewed on E-dev `1b9498a`. Both reviewed files match and the 20 offline checks apply. S-Release and workflows are unchanged; installed speed remains unmeasured.
+
+- **DEXI-DEXERION-262:** The Saved Sessions rename patch passed 17 offline checks. It starts from the latest displayed name, refuses to overwrite a conflicting rename, and leaves the draft available to copy. Awaiting exact landing; installed behavior remains untested.
