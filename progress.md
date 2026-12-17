@@ -592,3 +592,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-255:** Verified the Linux Setup guidance fix landed exactly as reviewed on E-dev `58ef9d5`. Only the three reviewed files changed; the 15 scoped offline checks apply. S-Release and workflows are unchanged. Packaged installer and updater behavior remain untested.
 
 - **DEXI-DEXERION-256:** The Tab Search and Command Palette patch passed ten offline checks. Search results, keyboard selection, and both drawer entry points matched expected behavior without repeatedly parsing URLs for an unchanged list. Awaiting exact landing; no installed performance gain was measured.
+
+- **DEXI-DEXERION-257:** Verified the Tab Search and Command Palette patch landed exactly as reviewed on E-dev `e048226`. The three reviewed files match and the ten offline checks apply. S-Release and workflows are unchanged; no installed performance gain was measured.
+
+- **DEXI-DEXERION-258:** The Bookmarks folder editing patch passed 79 offline checks. Separate rename and move edits from two windows are both preserved; conflicting changes to the same field are refused without discarding the draft. Awaiting exact landing; no installed-browser test ran.
