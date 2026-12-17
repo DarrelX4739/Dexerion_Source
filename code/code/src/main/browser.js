@@ -1255,10 +1255,10 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     win.on('closed', () => {
       if (state.sizingPreview) clearSizingPreview(state, null, false);
       clearCredentialChoice(state, null, false);
+      clearCredentialPrompt(state, null, false);
       nowPlaying.setVisible(state, false);
       closeOptionsMenu(state);
-      // Child views die with the window; drop the overlay record so a stale
-      // entry can never resolve a sender to a dead window.
+      // Dispose overlays and drop their sender records with the window.
       clearTimeout(state.fsHealTimer);
       closeSuggest(id);
       disposeSuggestView(state);
@@ -1299,6 +1299,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch {}
       clearSkillAsks(id);
       windows.delete(id);
+      // BrowserWindow owns the shell, but tab views (including detached ones)
+      // need explicit disposal. Snapshot before any destroyed callback re-enters.
+      // The window has already closed, so do not ask pages to veto again.
+      for (const tab of [...state.tabs.values()]) {
+        try {
+          const wc = tab.view?.webContents;
+          if (wc && !wc.isDestroyed()) wc.close();
+        } catch {} // Continue releasing other tabs if one view is gone.
+      }
       if (pendingStartup?.id === id) finishStartup();
     });
     win.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {

@@ -58,7 +58,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     GROUP_COLORS:['blue'], sweepGroups(){}, clearTimeout(id){timerCallbacks.delete(id);},
     setTimeout(fn){const id=++timerNo;timerCallbacks.set(id,fn);return id;},
     snipState:new Map(),reportOverlayState:new Map(),siteOverlayState:new Map(),siteActiveHostByWin:new Map(),
-    agentInstance:null,searchInstance:null,clearNet(){},clearSkillAsks(){},
+    agentInstance:null,searchInstance:null,credentialPrompts:new Map(),clearSkillAsks(){},
     clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},watchOptionsMenuKeys(){},
     closeSuggest(){},disposeSuggestView(){},readerPages:new Map(),
     profile:{accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
@@ -71,6 +71,8 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     ensureWorkspaceTab(st,id){st.active=id;},
   });
   vm.runInContext(between('  function newWindow(', '  function windowCount()')+
+    between('  function clearCredentialPrompt(', '  function clearTabIdentifier(')+
+    between('  function tabNet(', '  // The page shows what')+
     between('  function showExternalWindow(', '  // ---------- tabs')+
     between("  const CLOSE_GRACE_MS", "  // Hang fix: persistAll()")+
     between("  function restoreSessionOrNewTab(", "  function openOnboarding("), context);
@@ -868,7 +870,10 @@ test('undo after close persistence refreshes only the live session, retaining pe
   const {context, st, account, saves, undo, runTimers, persisted} = undoFixture();
   const other = {...saved, accountId: 'work'};
   context.newWindow(null, 'work', other);
+  let closes = 0;
+  st.tabs.get(st.active).view = {webContents: {close() { closes++; }}};
   context.closeTab(st.id, st.active);
+  assert.equal(closes, 1);
   runTimers();
   assert.equal(persisted.length, 1);
   assert.equal(persisted[0][0].tabs.length, 1);
@@ -922,4 +927,110 @@ test('failed or ineligible undo leaves the stack untouched and schedules no save
   assert.equal(entries.length, 1);
   assert.deepEqual(saves, []);
   assert.deepEqual(persisted, []);
+});
+
+// Independent WebContentsViews survive their BrowserWindow in Electron 44.
+// Model synchronous destruction too, so callbacks can re-enter the close path.
+function viewFixture() {
+  const f = fixture(), live = new Set(), observed = new Set(), sessions = new Map();
+  const zoom = require('../../code/src/main/website-zoom').createWebsiteZoom({
+    isAccount: id => f.registered.has(id), responses: {subscribe: () => () => {}},
+  });
+  function open(account = 'personal') {
+    const st = f.windows.get(f.context.newWindow(null, account, saved));
+    loaded(st);
+    if (!sessions.has(account)) sessions.set(account, {});
+    for (const tab of st.tabs.values()) {
+      const wc = new EventEmitter();
+      Object.assign(wc, {
+        id: tab.id, session: sessions.get(account), setZoomMode() {},
+        isDestroyed: () => !live.has(wc),
+        close(options) {
+          if (options?.waitForBeforeUnload || !live.delete(wc)) return;
+          wc.emit('destroyed');
+        },
+      });
+      // refresh visits each real zoom subscription, even without a document.
+      Object.defineProperty(wc, 'mainFrame', {get() { observed.add(wc); }});
+      live.add(wc);
+      tab.view = {webContents: wc};
+      zoom.bind(wc, account, () => f.windows.has(st.id));
+    }
+    return st;
+  }
+  return {...f, open, live, owners() { observed.clear(); zoom.refresh(); return observed.size; }};
+}
+
+test('12 confirmed closes release active and detached contents and their zoom owners', () => {
+  const f = viewFixture(), survivor = f.open('work');
+  const expected = new Set(f.live);
+  for (let i = 0; i < 12; ++i) {
+    const st = f.open(i % 2 ? 'work' : 'personal');
+    st.win.close();
+    f.runTimers();
+  }
+  assert.deepEqual([f.live.size, f.owners()], [2, 2]);
+  assert.deepEqual(f.live, expected);
+  assert.equal(f.windows.get(survivor.id), survivor);
+  assert.deepEqual(f.persisted.at(-1).map(row => row.accountId), ['work']);
+});
+
+test('veto preserves prompt and tabs, confirmed close cancels only its prompt silently', () => {
+  const f = viewFixture(), a = f.open(), b = f.open();
+  const {credentialPrompts, setTimeout} = f.context;
+  const fired = [];
+  const remove = credentialPrompts.delete.bind(credentialPrompts);
+  credentialPrompts.delete = id => {
+    assert.equal(f.windows.get(id), a);
+    return remove(id);
+  };
+  for (const st of [a, b]) {
+    st.win.webContents.send = () => fired.push('dismiss');
+    credentialPrompts.set(st.id, {timer: setTimeout(() => fired.push(st.id))});
+  }
+  a.win.once('close', event => event.preventDefault());
+  a.win.close();
+  assert.equal(f.live.size, 4);
+  assert.equal(credentialPrompts.size, 2);
+  a.win.close();
+  f.runTimers();
+  assert.deepEqual(fired, [b.id]);
+  assert.deepEqual([...credentialPrompts.keys()], [b.id]);
+  assert.equal(f.live.size, 2);
+});
+
+test('quit snapshots precede fenced, reentrant disposal and retain both rows', () => {
+  const f = viewFixture(), a = f.open(), b = f.open('work');
+  f.persist();
+  const expected = f.persisted.at(-1), seen = [];
+  for (const st of [a, b]) {
+    const first = st.tabs.values().next().value.view.webContents;
+    first.once('destroyed', () => {
+      seen.push(f.windows.has(st.id));
+      st.tabs.clear();
+      f.persist();
+    });
+    st.win.close();
+  }
+  f.runTimers();
+  assert.deepEqual(seen, [false, false]);
+  assert.deepEqual(f.persisted.at(-1), expected);
+  assert.equal(f.live.size, 0);
+});
+
+test('retired owner still releases live tabs despite missing, dead or failing views', () => {
+  const f = viewFixture(), st = f.open();
+  f.registered.delete(st.accountId);
+  let retried = false;
+  st.tabs = new Map([
+    [-1, {}], [-2, {view:null}],
+    [-3, {view:{webContents:{isDestroyed:()=>true, close(){ retried = true; }}}}],
+    [-4, {view:{webContents:{isDestroyed:()=>false, close(){ throw Error('gone'); }}}}],
+    ...st.tabs,
+  ]);
+  st.win.close();
+  f.persist();
+  assert.equal(retried, false);
+  assert.deepEqual(f.persisted.at(-1), []);
+  assert.equal(f.live.size, 0);
 });
