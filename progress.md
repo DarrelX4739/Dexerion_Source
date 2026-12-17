@@ -572,3 +572,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-245:** Verified the Downloads notification cleanup landed exactly as reviewed on E-dev `b39edc8`. Only the two reviewed files changed; the six offline checks apply. No installed performance claim.
 
 - **DEXI-DEXERION-246:** The archived Report link fix passed 54 independent offline checks. An explicit link to a missing or non-Report message now shows the existing unavailable state instead of opening another report. Ordinary report selection, editing and Copy passed in fixtures; no installed browser test.
+
+- **DEXI-DEXERION-247:** Verified the archived Report link fix landed exactly as reviewed on E-dev `25a7630`. Only the two reviewed files changed; the 54 offline checks apply. All workflows and S-Release are unchanged. No installed browser verification.
