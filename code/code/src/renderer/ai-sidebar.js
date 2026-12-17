@@ -44,6 +44,7 @@
   let liveStepsEl = null; // live step trace while skills run (sibling of the bubble)
   let liveText = '';
   let livePaintTimer = null; // trailing markdown paint (coalesces stream chunks)
+  let livePaintDeferred = false;
   // Navigation epoch: openChat/createChat responses that resolve out of
   // order (or lose a race with a chats-updated broadcast) must not paint
   // a stale conversation over the current one.
@@ -98,7 +99,13 @@
   }
 
   function setPanel(open) {
-    if (!open) stopTabInspection();
+    if (!open) {
+      stopTabInspection();
+      if (livePaintTimer && liveBubble?.dataset.agent !== '1') {
+        cancelLivePaint();
+        livePaintDeferred = true;
+      }
+    }
     panel.hidden = !open;
     if (open) {
       input.focus();
@@ -111,6 +118,10 @@
       loadUiPrefs();
       loadDifficulty();
       consumePending();
+      if (livePaintDeferred) {
+        livePaintDeferred = false;
+        if (liveBubble?.isConnected) scheduleLivePaint();
+      }
     }
   }
 
@@ -4109,10 +4120,16 @@ function sanitizeInput(text) {
     messages.scrollTop = messages.scrollHeight;
   }
   function scheduleLivePaint() {
+    // Keep buffering the active chat; only its intermediate DOM paint is hidden.
+    if (panel.hidden && liveBubble?.dataset.agent !== '1') {
+      livePaintDeferred = true;
+      return;
+    }
     if (livePaintTimer) return;
     livePaintTimer = setTimeout(paintLiveNow, 50);
   }
   function cancelLivePaint() {
+    livePaintDeferred = false;
     if (livePaintTimer) { clearTimeout(livePaintTimer); livePaintTimer = null; }
   }
   window.dexerion.on('dex:ai-chunk', payload => {

@@ -628,14 +628,14 @@ test('a committed New Chat clears only an earlier create failure notice', async 
 
 // Virtualize only the two timers under test. DOM events, renderer refresh,
 // provider IPC and message persistence still exercise the normal harness.
-function composerClock() {
+function composerClock(delays = [60, 3200]) {
   let now=0, nextId=0;
   const timers=new Map();
   return {
     install(w) {
       const set=w.setTimeout.bind(w), clear=w.clearTimeout.bind(w);
       w.setTimeout=(run,ms,...args)=>{
-        if(ms!==60 && ms!==3200) return set(run,ms,...args);
+        if(!delays.includes(ms)) return set(run,ms,...args);
         const id=--nextId;
         timers.set(id,{at:now+ms,run:()=>run(...args)});
         return id;
@@ -1539,3 +1539,89 @@ for (const mode of ['saved', 'cancelled', 'rejected', 'append rejected', 'comple
     await tick();
   });
 }
+
+test('closing Dexi defers chat paint, catches up once, and keeps stopped partial text', async t => {
+  const clock = composerClock([50]), h = await setup(t, clock), reply = defer();
+  const panel = h.el('ai-sidebar'), input = h.el('ai-input');
+  const w = input.ownerDocument.defaultView, paints = [];
+  w.DexMarkdown = { render(node, text) {
+    if (text.startsWith('Stream fixture:')) paints.push([panel.hidden, text]);
+    node.textContent = text;
+  } };
+  h.control.send = () => reply.wait;
+  h.events.get('dex:ai-open')();
+  input.value = 'Fictional streaming reply';
+  h.enter();
+  await until(() => h.forKey('dex:ai-send').length === 1);
+  const { reqId } = h.forKey('dex:ai-send')[0].args;
+  const chunk = full => h.events.get('dex:ai-chunk')({ reqId, full });
+
+  chunk('Stream fixture: visible');
+  clock.advance(50);
+  assert.deepEqual(paints, [[false, 'Stream fixture: visible']]);
+  chunk('Stream fixture: queued paint');
+  h.el('ai-sidebar-close').click();
+  chunk('Stream fixture: hidden latest');
+  clock.advance(100);
+  assert.equal(panel.hidden, true);
+  assert.deepEqual(paints, [[false, 'Stream fixture: visible']], 'closed ordinary chat must not repaint');
+
+  h.events.get('dex:ai-open')();
+  h.events.get('dex:ai-open')();
+  clock.advance(50);
+  assert.equal(input.ownerDocument.activeElement, input);
+  assert.deepEqual(paints, [[false, 'Stream fixture: visible'], [false, 'Stream fixture: hidden latest']]);
+
+  h.el('ai-send').click();
+  assert.equal(h.forKey('dex:ai-stop').at(-1).args, reqId);
+  h.el('ai-sidebar-close').click();
+  chunk('Stream fixture: stopped partial');
+  clock.advance(50);
+  reply.resolve({ cancelled: true });
+  await until(() => h.el('ai-send').getAttribute('aria-label') === 'Send');
+  assert.match(h.el('ai-messages').textContent, /Stream fixture: stopped partial/);
+  assert.deepEqual(paints, [
+    [false, 'Stream fixture: visible'],
+    [false, 'Stream fixture: hidden latest'],
+    [true, 'Stream fixture: stopped partial'],
+  ]);
+  assert.equal(h.forKey('dex:ai-chat-append').filter(c => c.args.message.role === 'model').length, 0);
+  h.events.get('dex:ai-open')();
+  clock.advance(50);
+  assert.equal(paints.length, 3, 'terminal Stop must consume partial text without replay on reopen');
+});
+
+test('the closed chat paint gate does not change Agent intermediate scrolling or its terminal reply', async t => {
+  const clock = composerClock([50]), h = await setup(t, clock), reply = defer();
+  const messages = h.el('ai-messages');
+  let scrollWrites = 0;
+  Object.defineProperty(messages, 'scrollTop', {
+    configurable: true,
+    get: () => 0,
+    set: () => { scrollWrites++; },
+  });
+  h.control.agentPrefs = () => ({ agent: true });
+  h.control.agentRun = async () => {
+    h.events.get('dex:agent-event')({ type: 'start', runId: 'fixture-stream-agent' });
+    await reply.wait;
+    return { ok: true, text: 'Fixture final Agent response.' };
+  };
+  h.events.get('dex:ai-open')();
+  await tick();
+  h.el('ai-input').value = 'Fictional Agent turn';
+  h.enter();
+  await until(() => h.forKey('dex:ai-agent-run').length === 1);
+  const { reqId } = h.forKey('dex:ai-agent-run')[0].args;
+  const chunk = () => h.events.get('dex:ai-chunk')({ reqId, full: 'Agent intermediate, not a reply.' });
+  for (const hidden of [false, true]) {
+    if (hidden) h.el('ai-sidebar-close').click();
+    const before = scrollWrites;
+    chunk();
+    clock.advance(50);
+    assert.equal(scrollWrites, before + 1);
+    assert.doesNotMatch(messages.textContent, /Agent intermediate/);
+  }
+  reply.resolve();
+  await until(() => messages.textContent.includes('Fixture final Agent response.'));
+  assert.equal(h.forKey('dex:ai-chat-append').filter(c => c.args.message.role === 'model').length, 1);
+});
