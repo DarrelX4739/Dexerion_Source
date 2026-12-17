@@ -97,3 +97,49 @@ test('interrupted Resume still uses native eligibility, and terminal state is no
   assert.equal(cancelled.rec.canResume, false);
   assert.equal(cancelled.act('resume'), false);
 });
+
+function downloadNotificationFixture(windows) {
+  const start = source.indexOf('  function isDownloadsTab(tab)');
+  const end = source.indexOf('  function showDownloads(', start);
+  assert.ok(start >= 0 && end > start);
+  return vm.runInNewContext(source.slice(start, end) + '\nnotifyDownloads;', { windows });
+}
+
+test('download changes update every open Downloads page without broadcasting to shell or other tabs', () => {
+  const delivered = [];
+  const endpoint = id => ({ send: channel => delivered.push([id, channel]) });
+  const state = (scope, entries, dead = false) => ({
+    win: { isDestroyed: () => dead, webContents: endpoint(scope + ':shell') },
+    order: entries.map(([id]) => id),
+    tabs: new Map(entries.map(([id, url]) => [id, {
+      url,
+      view: url ? { webContents: endpoint(id) } : null,
+    }])),
+  });
+  const windows = new Map([
+    ['default', state('default', [['primary', 'dexerion://downloads'], ['site', 'https://example.invalid'], ['sleeping', null]])],
+    ['named', state('named', [['secondary', 'dexerion://downloads?filter=active']])],
+    ['closed', state('closed', [['old-downloads', 'dexerion://downloads']], true)],
+  ]);
+  const notify = downloadNotificationFixture(windows);
+  notify();
+  assert.deepEqual(delivered, [
+    ['primary', 'dex:downloads-updated'],
+    ['secondary', 'dex:downloads-updated'],
+  ]);
+});
+
+test('no open Downloads page receives nothing; a later view receives the next notification', () => {
+  const delivered = [];
+  const state = {
+    win: { isDestroyed: () => false, webContents: { send: () => delivered.push('shell') } },
+    order: ['downloads'],
+    tabs: new Map([['downloads', { url: 'dexerion://downloads', view: null }]]),
+  };
+  const notify = downloadNotificationFixture(new Map([['main', state]]));
+  notify();
+  assert.deepEqual(delivered, []);
+  state.tabs.get('downloads').view = { webContents: { send: channel => delivered.push(channel) } };
+  notify();
+  assert.deepEqual(delivered, ['dex:downloads-updated']);
+});

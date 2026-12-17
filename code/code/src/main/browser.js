@@ -4049,7 +4049,6 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function notifyDownloads() {
     for (const st of windows.values()) {
       if (st.win.isDestroyed()) continue;
-      st.win.webContents.send('dex:downloads-updated');
       for (const tabId of st.order) {
         const t = st.tabs.get(tabId);
         if (!t?.view || !isDownloadsTab(t)) continue;
