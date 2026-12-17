@@ -566,3 +566,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-242:** The graphics save confirmation fix passed 37 dedicated offline checks and 138 related regression checks. In the reviewed cases, failed saves no longer report success or trigger a restart, and a successful repair restores the control. Native restart and installation remain untested.
 
 - **DEXI-DEXERION-243:** Verified the graphics save confirmation fix landed exactly as reviewed on E-dev `f99f895`. Three reviewed files changed; the 175 scoped offline checks apply. S-Release and workflows are unchanged. Native restart and installation remain untested.
+
+- **DEXI-DEXERION-244:** The Downloads notification cleanup passed six independent offline checks. Open Downloads views still receive updates; the unused duplicate send was removed. No measurement of installed browser performance or behavior.
