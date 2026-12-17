@@ -263,7 +263,7 @@ function updateInspector(s) {
   if (dock) dock.title = ins.dock === 'right' ? 'Dock to the bottom' : 'Dock to the right';
 }
 
-let lastTabKey = '', draggingTab = false;
+let draggingTab = false;
 let lastRailSelection = null;
 
 function sameTabRailSelection(previous, next) {
@@ -288,10 +288,10 @@ function sameTabRailSelection(previous, next) {
 
 function updateTabRail(s) {
   // The bridge delivers fresh snapshots; shell code never mutates their tab
-  // or group arrays. Skip the expensive fingerprint strings (including
-  // favicon data URLs) only when all fields used in the old key match.
+  // or group arrays. Compare rail inputs directly without concatenating
+  // tab URLs, titles and favicon data.
   if (draggingTab) return;
-  if (lastTabKey && lastRailSelection && sameTabRailSelection(lastRailSelection, s)) {
+  if (lastRailSelection && sameTabRailSelection(lastRailSelection, s)) {
     // Follow the live snapshot instead of retaining a second array copy.
     lastRailSelection.tabs = s.tabs;
     lastRailSelection.groups = s.groups;
@@ -299,16 +299,12 @@ function updateTabRail(s) {
     return;
   }
   lastRailSelection = { tabs: s.tabs, groups: s.groups, split: s.split, active: s.active };
-  const key = s.tabs.map(t => t.id + '|' + (t.title || '') + '|' + (t.url || '') + '|' + (t.loading ? 1 : 0) + '|' + (t.sleeping ? 1 : 0) + '|' + (t.pinned ? 1 : 0) + '|' + (t.favicon || '') + '|' + (t.groupId || '')).join('~') + '@' + s.active + ':' + (s.split?.join(',') || '') + '#' + ((s.groups || []).map(g => g.id + '|' + (g.name || '') + '|' + g.color).join('~'));
-  if (key !== lastTabKey) {
-    lastTabKey = key;
-    buildTabs(s);
-  }
+  buildTabs(s);
 }
 
 document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('.tab')) draggingTab = true; });
-document.addEventListener('dragend', () => { draggingTab = false; lastTabKey = ''; if (S) render(S); });
-document.addEventListener('drop', () => { draggingTab = false; lastTabKey = ''; });
+document.addEventListener('dragend', () => { draggingTab = false; lastRailSelection = null; if (S) render(S); });
+document.addEventListener('drop', () => { draggingTab = false; lastRailSelection = null; });
 
 // Tab-group colors (names match the main-process GROUP_COLORS).
 const G_COLORS = { grey: '#8b91ab', blue: '#35c4ff', red: '#ff6b6d', yellow: '#ffd75e', green: '#3ddc84', pink: '#ff6b9d', purple: '#8b7bff', cyan: '#4de3ff', orange: '#ffb020' };
@@ -888,7 +884,7 @@ function groupChip(g, s) {
   const toggle = (e) => {
     e.preventDefault(); e.stopPropagation(); closeGroupEditor();
     if (collapsedGroups.has(g.id)) collapsedGroups.delete(g.id); else collapsedGroups.add(g.id);
-    lastTabKey = '';
+    lastRailSelection = null;
     if (S) render(S);
   };
   d.onclick = toggle;
