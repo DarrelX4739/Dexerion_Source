@@ -578,3 +578,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-248:** The Download location display fix passed 28 offline checks. Returning to Settings refreshes a clean field without overwriting a draft or starting another save. No actual download path or installed behavior was tested.
 
 - **DEXI-DEXERION-249:** Verified the Download location display fix landed exactly as reviewed on E-dev `1bf8ed4`. Only the two reviewed files changed; the 28 offline checks apply. Workflows and S-Release are unchanged. Installed Settings behavior remains untested.
+
+- **DEXI-DEXERION-250:** The sidebar repaint change passed 84 offline checks. When Dexi is closed, ordinary chat keeps receiving text without repainting intermediate output; reopening catches up without changing the final reply. Agent and Stop behavior passed in fixtures. Awaiting exact landing; no installed browser or performance measurement.
