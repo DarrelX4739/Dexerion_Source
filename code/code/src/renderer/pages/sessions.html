@@ -150,6 +150,7 @@ const dateFmt = new Intl.DateTimeFormat(undefined, {year:'numeric',month:'short'
 const state = { rows: new Map(), openId: null, listRequest: 0, detailRequest: 0, busy: false };
 const feedbackText = {
   'invalid-name':'Enter a session name of up to 80 characters.',
+  'name-conflict':'This session was renamed while you were editing. To retry, copy your draft, then close and reopen the session details.',
   'no-web-tabs':'There are no eligible websites in this workspace to save.',
   'too-many-tabs':'This workspace contains more than 50 eligible tabs. Move some to another workspace before saving.',
   'capacity':'This profile already has 24 saved sessions. Remove one before saving another.',
@@ -454,11 +455,12 @@ function renderDetail(item, snapshot) {
   restore.setAttribute('aria-describedby',restoreHint.id);
   item.detail.replaceChildren(tabs,restoreHint,actions,renameForm);
 
+  let editorName = snapshot.name;
   function editName(show, returnFocus = true) {
     rename.setAttribute('aria-expanded',String(show));
     renameForm.hidden = !show;
     if (show) {
-      input.value = item.model.name;
+      input.value = editorName;
       input.focus();
       input.select();
     } else if (returnFocus) rename.focus();
@@ -474,10 +476,11 @@ function renderDetail(item, snapshot) {
     const value = input.value.trim();
     if (!value) { errorMessage({code:'invalid-name'}); input.focus(); return; }
     const focus = focusVersion;
-    const result = await runMutation(() => bridge.invoke('dex:sessions-rename', item.model.id, value),
+    const result = await runMutation(() => bridge.invoke('dex:sessions-rename', item.model.id, value, editorName),
       'Could not rename this session.', [input,commit,cancel,restore,rename,remove]);
     if (!result) { restoreFormFocus(input, focus); return; }
     const newName = result.session?.name || value;
+    editorName = newName;
     const rowHadFocus = document.hasFocus() && item.row.contains(document.activeElement);
     item.model.name = newName;
     item.toggle.querySelector('.session-name').textContent = newName;

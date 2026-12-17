@@ -126,7 +126,7 @@ function save(raw, input, now = Date.now()) {
   return { ok: true, sessions: [session, ...sessions], session };
 }
 
-function rename(raw, id, value, now = Date.now()) {
+function rename(raw, id, value, now = Date.now(), expectedName) {
   if (!validId(id)) return { ok: false, code: 'invalid-id' };
   const name = normalizeName(value);
   if (!name) return { ok: false, code: 'invalid-name' };
@@ -134,6 +134,12 @@ function rename(raw, id, value, now = Date.now()) {
   const index = sessions.findIndex(row => row.id === id);
   if (index < 0) return { ok: false, code: 'not-found' };
   const existing = sessions[index];
+  if (expectedName !== undefined) {
+    if (typeof expectedName !== 'string') return { ok: false, code: 'invalid-name' };
+    // Scoped editors can verify a no-op, including a peer's identical rename.
+    if (name === existing.name) return { ok: true, unchanged: true, session: existing };
+    if (expectedName !== existing.name) return { ok: false, code: 'name-conflict' };
+  }
   const session = name === existing.name ? existing : {
     ...existing, name, updatedAt: Math.max(existing.updatedAt, time(now))
   };

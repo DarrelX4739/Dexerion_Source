@@ -12,7 +12,7 @@ function fixture(t) {
   const accounts=new Map(), getAccountMeta=id=>['a','b'].includes(id);
   const accData=id=>{if(!accounts.has(id))accounts.set(id,{closedTabs:[]});return accounts.get(id);};
   const handles=new Map(), opened=[],restored=[];
-  let failClosed=false, failOpen=false;
+  let failClosed=false, failOpen=false, failSnapshot=false, snapshotWrites=0;
   const frame={url:'dexerion://sessions'},sender={mainFrame:frame},e={sender,senderFrame:frame};
   const tabs=[makeEntry('lib',frame.url),makeEntry('pin','https://pin.test/','b',{pinned:true}),
     makeEntry('site','https://visible.test/'),makeEntry('hide','https://secret.test/','b'),
@@ -20,9 +20,14 @@ function fixture(t) {
   const st={accountId:'a',id:9,active:'lib',activeWorkspace:'default',tabs:new Map(tabs.map(t=>[t.id,t])),order:tabs.map(t=>t.id)};
   const caller={st,tab:'lib',internal:true};
   const pages=registerLibraryPages({ipcMain:{handle:(n,f)=>handles.set(n,f)},chromeSender:()=>caller,getAccountMeta,profile:{accountDir,canReadClosedTabs:()=>true,
-    saveClosedTabs:(_id,rows)=> !failClosed},accData,writeJsonAtomic:(f,v)=>fs.writeFileSync(f,JSON.stringify(v)),
+    saveClosedTabs:(_id,rows)=> !failClosed},accData,writeJsonAtomic:(f,v)=>{
+      if (failSnapshot) throw Error('fixture write failure');
+      fs.writeFileSync(f,JSON.stringify(v));
+      snapshotWrites++;
+    },
     workspaceTabs,newWindow:(...inputs)=>{restored.push(inputs);return 1;},newTab:(...inputs)=>{opened.push(inputs);return failOpen?null:'new';}});
   return {frame,e,st,caller,accountDir,accData,opened,restored,pages,failClosed:v=>{failClosed=v;},failOpen:v=>{failOpen=v;},
+    failSnapshot:v=>{failSnapshot=v;}, snapshotWrites:()=>snapshotWrites,
     invoke:(name,...args)=>handles.get('dex:'+name)(e,...args)};
 }
 test('saved workspace keeps pinned and visible web tabs; restore is additive and account-scoped',t=>{
@@ -133,4 +138,71 @@ test('Recently Closed distinguishes a reopened tab from a failed entry save',t=>
   assert.deepEqual(f.invoke('recently-closed-restore',id),{ok:false,reason:'stale'});
   assert.equal(f.opened.length,opened);
   assert.deepEqual(other.closedTabs,[{...row,title:'Other account'}]);
+});
+
+
+test('Saved Sessions rename uses the detail name and checks the draft at the existing write',async t=>{
+  const {JSDOM}=require('jsdom'), f=fixture(t);
+  const {id}=f.invoke('sessions-save','First name');
+  const html=fs.readFileSync(path.join(__dirname,'../../code/src/renderer/pages/sessions.html'),'utf8');
+  const {window:w}=new JSDOM(html,{runScripts:'outside-only'});
+  t.after(()=>w.close());
+  const q=selector=>w.document.querySelector(selector);
+  const button=text=>[...w.document.querySelectorAll('button')].find(b=>b.textContent===text&&!b.closest('[hidden]'));
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const live=()=>f.invoke('sessions-detail',id).session.name;
+  w.dexerion={invoke:async(name,...args)=>f.invoke(name.slice(4),...args)};
+  w.eval(q('script:not([src])').textContent);
+  await settle();
+  assert.equal(q('.session-name').textContent,'First name');
+  assert.equal(f.invoke('sessions-rename',id,'Peer rename').ok,true);
+  q('.session-toggle').click();
+  await settle();
+  button('Rename').click();
+  const input=()=>q('.rename-panel input');
+  const message=()=>q('#session-error-message').textContent;
+  const submit=async()=>{button('Save name').click();await settle();};
+  assert.equal(input().value,'Peer rename','fresh detail is authoritative even with an older shelf');
+  await submit();
+  assert.equal(f.snapshotWrites(),2,'an untouched name is not written');
+  assert.equal(live(),'Peer rename');
+
+  button('Rename').click();
+  assert.equal(input().value,'Peer rename');
+  input().value='My draft';
+  assert.equal(f.invoke('sessions-rename',id,'Second peer name').ok,true);
+  for(let i=0;i<2;i++){
+    await submit();
+    assert.equal(input().value,'My draft');
+    assert.equal(w.document.activeElement,input());
+    assert.match(message(),/renamed while you were editing/);
+    assert.equal(live(),'Second peer name');
+    assert.equal(f.snapshotWrites(),3);
+  }
+  assert.equal(f.invoke('sessions-rename',id,'Peer rename','Peer rename').code,'name-conflict');
+  assert.equal(f.invoke('sessions-rename',id,'Second peer name','Peer rename').ok,true);
+  assert.equal(f.snapshotWrites(),3,'converged values do not rewrite the record');
+
+  q('.session-toggle').click();
+  q('.session-toggle').click();
+  await settle();
+  button('Rename').click();
+  assert.equal(input().value,'Second peer name');
+  input().value='My draft';
+  f.failSnapshot(true);
+  await submit();
+  assert.equal(input().value,'My draft');
+  assert.match(message(),/could not update saved sessions/i);
+  assert.equal(live(),'Second peer name');
+  f.failSnapshot(false);
+  await submit();
+  assert.equal(live(),'My draft');
+  assert.equal(f.snapshotWrites(),4);
+  button('Open in new window').click();
+  await settle();
+  assert.equal(f.restored.length,1);
+  assert.equal(f.snapshotWrites(),4);
+  f.st.accountId='b';
+  assert.equal(f.invoke('sessions-rename',id,'Outside','My draft').code,'not-found');
+  assert.equal(f.snapshotWrites(),4);
 });

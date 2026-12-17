@@ -101,7 +101,11 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
     // Hidden workspaces must never silently become visible after a named restore.
     return mutation(sessions().save(rows,{name,...workspaceInput(st)}),rows,'save');
   });
-  snapshot('dex:sessions-rename',(_st,rows,id,name)=>mutation(sessions().rename(rows,id,name),rows,'rename'));
+  snapshot('dex:sessions-rename',(_st,rows,id,name,expectedName)=>{
+    const result=sessions().rename(rows,id,name,undefined,expectedName);
+    if (result.unchanged) return {ok:true,id:result.session.id,session:{id:result.session.id,name:result.session.name}};
+    return mutation(result,rows,'rename');
+  });
   snapshot('dex:sessions-remove',(_st,rows,id)=>mutation(sessions().remove(rows,id),rows,'remove'));
   snapshot('dex:sessions-restore',(st,rows,id)=>{
     const saved=sessions().restore(rows,id);
