@@ -3701,6 +3701,46 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       const tab = windows.get(winId)?.tabs.get(tabId);
       return tab?.view?.webContents === wc ? tab : null;
     };
+    let historyVisit = null;
+    function updateVisitTitle(title, finish = false) {
+      const visit = historyVisit;
+      if (!visit) return;
+      const early = visit.remaining > 0 && performance.now() < visit.until;
+      if (!early && !finish) {
+        if (visit.finished) historyVisit = null;
+        return;
+      }
+      const { tab, accountId, row, frame } = visit;
+      if (navigation !== visit.navigation || currentTab() !== tab || tab.failure ||
+          windows.get(winId).accountId !== accountId || wc.isDestroyed() ||
+          wc.mainFrame !== frame || frame.isDestroyed() || frame.detached || wc.getURL() !== row.url) {
+        historyVisit = null;
+        return;
+      }
+      if (finish) {
+        // Consume even a blank or unchanged finish. Never extend the event budget.
+        if (visit.finished) return;
+        visit.finished = true;
+        if (!early) historyVisit = null;
+      }
+      if (typeof title !== 'string' || !title.trim() || title === row.title || wc.getTitle() !== title) return;
+      if (finish) {
+        const address = row.url.replace(/^https?:\/\//i, '');
+        if (title.trim() === row.url || title.trim() === address || title.trim() === address.replace(/\/$/, '')) return;
+      }
+      // Other tabs can prepend visits. Recheck by identity only if our slot
+      // moved. Deletion, clear and eviction must never recreate a visit.
+      const rows = accountCache.get(accountId)?.history;
+      if (!rows) return;
+      if (rows[visit.index] !== row) visit.index = rows.indexOf(row);
+      if (visit.index < 0) { historyVisit = null; return; }
+      row.title = title;
+      if (!finish) visit.remaining--;
+      // A title correction must never delay an existing account save.
+      const pending = accountTimers.get(accountId);
+      if (pending) pending.scopes.add('navigation');
+      else saveAcc(accountId, 'navigation');
+    }
     function notePlayer(delta) {
       if (!currentTab() || wc.isDestroyed()) return;
       const before = playingMedia.get(wc) || 0;
@@ -3756,6 +3796,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     wc.on('did-start-navigation', (event, oldUrl, oldInPlace, oldMainFrame) => {
       const url = event.url ?? oldUrl;
       if (!(event.isMainFrame ?? oldMainFrame)) return;
+      historyVisit = null;
       clearCredentialChoice(windows.get(winId), wc);
       if (event.isSameDocument ?? oldInPlace) { clearTabIdentifier(wc); return; }
       clearSizingPreview(windows.get(winId), wc);
@@ -3798,11 +3839,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (!tab.failure) patch.url = wc.getURL();
       tabPatch(winId, tabId, patch);
     });
-    wc.on('page-title-updated', (e, title) => { tabPatch(winId, tabId, { title }); });
+    wc.on('page-title-updated', (e, title) => {
+      updateVisitTitle(title);
+      tabPatch(winId, tabId, { title });
+    });
     wc.on('page-favicon-updated', (e, favs) => {
       tabPatch(winId, tabId, { favicon: favs && favs.length ? favs[0] : undefined });
     });
     wc.on('render-process-gone', (_event, details) => {
+      historyVisit = null;
       forgetPlayers();
       clearSizingPreview(windows.get(winId), wc);
       sizingGesture.delete(wc);
@@ -3822,6 +3867,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       nowPlaying.sync(st);
     });
     wc.on('did-fail-load', (_event, code, _description, failedUrl, isMainFrame) => {
+      if (isMainFrame && (!failedUrl || failedUrl === historyVisit?.row.url)) historyVisit = null;
       // Ignore subframe failures, displaced navigations and downloads
       // (ERR_ABORTED). None is a failed tab navigation.
       if (isMainFrame && code !== -3) clearTabCredentials(windows.get(winId), wc);
@@ -3857,6 +3903,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     });
     wc.on('did-navigate', (_event, url, status) => {
       onboardingThemeDrafts.delete(wc);
+      historyVisit = null;
       firstNoDocument.didCommit(wc);
       advanceTabCredential(wc, 'commit', url, status);
       advanceTabIdentifier(wc, 'commit', url, status);
@@ -3872,7 +3919,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (navTab.stalledNavigation) armWatchdog();
       // Drop the previous page's favicon immediately so it never lingers.
       tabPatch(winId, tabId, { url, favicon: undefined, stalledNavigation: false });
-      if (shouldRecord(url)) addHistory(winId, { url, title: wc.getTitle() });
+      if (shouldRecord(url)) {
+        const row = addHistory(winId, { url, title: wc.getTitle() });
+        // Bound title events independently of a slow document’s one finish.
+        historyVisit = { row, index: 0, navigation, tab: navTab, accountId: navSt.accountId,
+          frame: wc.mainFrame, finished: status >= 400, until: performance.now() + 1000, remaining: 5 };
+      }
       trackTopSite(winId, url);
     });
     wc.on('did-finish-load', () => {
@@ -3904,6 +3956,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       // A fragment or SPA route changes the current address without loading
       // a new document. An iframe's own route must never become the tab URL.
       if (isMainFrame) {
+        historyVisit = null;
         clearTabIdentifier(wc);
         clearCredentialChoice(windows.get(winId), wc);
         tabPatch(winId, tabId, { url });
@@ -3914,7 +3967,16 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // page) and per subframe, which insertCSS cannot reach.
     wc.on('dom-ready', () => applySelectionAccent(wc));
     wc.on('did-frame-finish-load', (e, isMainFrame, pid, rid) => {
-      if (isMainFrame) { applySelectionAccent(wc); return; }
+      if (isMainFrame) {
+        // Unlike did-finish-load, this event identifies the completing frame.
+        const frame = historyVisit?.frame;
+        if (frame && !wc.isDestroyed() && !frame.isDestroyed() && !frame.detached &&
+            frame.processId === pid && frame.routingId === rid) {
+          updateVisitTitle(wc.getTitle(), true);
+        }
+        applySelectionAccent(wc);
+        return;
+      }
       try { applySelectionAccentToFrame(webFrameMain.fromId(pid, rid)); } catch {}
     });
     wc.on('focus', leaveOmnibox);
@@ -3935,10 +3997,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   function addHistory(winId, entry) {
     const st = windows.get(winId);
     const A = accData(st ? st.accountId : 'default');
-    A.history.unshift({ url: entry.url, title: entry.title || entry.url, at: Date.now() });
+    const row = { url: entry.url, title: entry.title || entry.url, at: Date.now() };
+    A.history.unshift(row);
     if (A.history.length > 5000) A.history.length = 5000;
     saveAcc(st ? st.accountId : 'default', 'navigation');
     for (const w of windows.values()) w.win.webContents.send('dex:history-updated');
+    return row;
   }
   function trackTopSite(winId, url) {
     try {

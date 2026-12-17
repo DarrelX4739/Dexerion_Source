@@ -270,3 +270,327 @@ test('clear does not take focus from outside the document', async t=>{
   f.requests[1].resolve([]);await drain();
   assert.notEqual(f.document.activeElement,f.q);
 });
+
+// Drive the actual main-process handlers with independent WebContents clocks.
+function visitFixture() {
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const section = (a, b) => {
+    const i = source.indexOf('  function ' + a + '('), j = source.indexOf('  function ' + b + '(', i);
+    assert(i >= 0 && j > i);
+    return source.slice(i, j);
+  };
+  const windows = new Map(), accountCache = new Map(), saves = [], noop = () => {};
+  // Keep the production scheduler. Only fake its clock and persistence endpoints.
+  let now = 0;
+  const timers = new Set(), accountTimers = new Map(), disk = new Map();
+  function advance(to) {
+    assert(to >= now);
+    for (;;) {
+      const next = [...timers].sort((a, b) => a.at - b.at)[0];
+      if (!next || next.at > to) break;
+      timers.delete(next);
+      now = next.at;
+      next.fn();
+    }
+    now = to;
+  }
+  const env = {
+    windows, accountCache, accountTimers, accData: id => accountCache.get(id),
+    performance: { now: () => now },
+    setTimeout(fn, delay) {
+      const timer = { at: now + delay, fn, unref: noop };
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout: timer => timers.delete(timer),
+    profile: {
+      saveAccountData(id, data, options) {
+        saves.push([id, options?.navigationOnly ? 'navigation' : 'full', now]);
+        disk.set(id, structuredClone(data));
+        return true;
+      },
+      saveAccountBookmarks(id) { saves.push([id, 'bookmarks', now]); },
+    },
+    tabReadDocumentEpoch: new WeakMap(), sleepGuard: { watch: noop }, watchOptionsMenuKeys: noop,
+    textSize: { bindTabDocuments: noop }, websiteZoom: { bind: noop }, tabNet: noop,
+    onboardingThemeDrafts: new WeakMap(), firstNoDocument: { didCommit: noop, started: noop, cancel: noop },
+    clearCredentialChoice: noop, clearTabIdentifier: noop, advanceTabCredential: noop,
+    clearSizingPreview: noop, sizingGesture: new WeakMap(), advanceTabIdentifier: noop,
+    playingMedia: new WeakMap(), nowPlaying: { forgetDocument: noop, sync: noop },
+    clearCredentialPrompt: noop, pushState: noop, applySelectionAccent: noop,
+  };
+  const { wireTabEvents, saveAcc, flushAccounts } = new Function(...Object.keys(env),
+    section('saveAcc', 'sesFor') + section('wireTabEvents', 'pushClosed') +
+    'return { wireTabEvents, saveAcc, flushAccounts };')(...Object.values(env));
+  function open(id = 1, tabId = 1, accountId = 'one') {
+    if (!accountCache.has(accountId)) accountCache.set(accountId, { history: [], topSites: {} });
+    if (!windows.has(id)) windows.set(id, { accountId, tabs: new Map(), win: { webContents: { send: noop } } });
+    const st = windows.get(id), wc = new (require('node:events').EventEmitter)();
+    const tab = { view: { webContents: wc } };
+    st.tabs.set(tabId, tab);
+    const url = 'https://local.invalid/landing';
+    Object.assign(wc, { getTitle: () => wc.title, getURL: () => url, isDestroyed: () => false });
+    wireTabEvents(id, tabId, wc);
+    const data = accountCache.get(accountId);
+    return {
+      wc, st, tab, data,
+      start: () => wc.emit('did-start-navigation', {}, url, false, true),
+      finish(frame = wc.mainFrame) {
+        wc.emit('did-frame-finish-load', {}, true, frame.processId, frame.routingId);
+        wc.emit('did-finish-load');
+      },
+      commit(title = 'landing', status = 200) {
+        wc.mainFrame = { processId: id, routingId: (wc.mainFrame?.routingId || 0) + 1,
+          detached: false, isDestroyed: () => false };
+        wc.title = title;
+        wc.emit('did-navigate', {}, url, status);
+        return data.history[0];
+      },
+      title(value) { wc.title = value; wc.emit('page-title-updated', {}, value); },
+    };
+  }
+  return { open, saves, advance, saveAcc, flushAccounts, windows, accountCache, disk };
+}
+
+test('History keeps the final title, including a literal URL title, without duplicate saves', () => {
+  const { open, saves, advance } = visitFixture(), a = open();
+  const row = a.commit(), original = { ...row };
+  a.wc.title = 'Loaded';
+  a.finish();
+  assert.equal(row.title, 'Loaded');
+  a.title('Final');
+  a.title('Final');
+  a.title('  ');
+  assert.equal(row.title, 'Final');
+  a.title(row.url);
+  assert.deepEqual(a.data.history, [{ ...original, title: row.url }]);
+  advance(1200);
+  assert.deepEqual(saves, [['one', 'navigation', 400]]);
+});
+
+test('History binds redirects, same-URL reloads and parallel tabs to individual visits', () => {
+  const { open } = visitFixture(), a = open(), b = open(1, 2), c = open(2);
+  a.wc.emit('did-start-navigation', {}, 'https://local.invalid/start', false, true);
+  a.wc.emit('did-redirect-navigation', {}, a.wc.getURL(), false, true);
+  const first = a.commit();
+  a.title('First');
+  a.start();
+  a.title('Between');
+  const second = a.commit(), third = b.commit(), fourth = c.commit();
+  a.wc.emit('page-title-updated', {}, 'Stale');
+  assert.equal(second.title, 'landing');
+  c.title('Fourth');
+  b.title('Third');
+  a.title('Second');
+  assert.deepEqual(a.data.history, [fourth, third, second, first]);
+  assert.deepEqual(a.data.history.map(r => r.title), ['Fourth', 'Third', 'Second', 'First']);
+});
+
+test('History abandons detached, replaced, deleted, cleared and evicted visits', () => {
+  for (const invalidate of [
+    a => { a.tab.view = null; }, a => { a.st.accountId = 'other'; },
+    a => { a.wc.isDestroyed = () => true; }, a => { a.tab.failure = {}; },
+    a => a.wc.emit('did-navigate-in-page', {}, a.wc.getURL(), true),
+    a => { a.data.history = a.data.history.filter(r => r.url !== a.wc.getURL()); },
+    a => { a.data.history = []; }, a => { a.data.history[0] = { ...a.data.history[0] }; },
+  ]) {
+    const { open, saves, advance } = visitFixture(), a = open(), row = a.commit();
+    advance(450);
+    invalidate(a);
+    a.title('Late');
+    assert.equal(row.title, 'landing');
+    advance(1200);
+    assert.equal(saves.length, 1);
+  }
+});
+
+test('History isolates accounts and keeps a surviving row after unrelated deletion', () => {
+  const { open, saves, advance } = visitFixture(), a = open(), b = open(2, 1, 'two');
+  const own = a.commit(), other = b.commit();
+  a.data.history.unshift({ url: "https://removed.invalid/" });
+  a.data.history = a.data.history.filter(r => r.url === own.url);
+  a.wc.emit('did-navigate-in-page', {}, 'about:blank', false);
+  advance(450);
+  a.title('Independent');
+  assert.equal(own.title, 'Independent');
+  assert.equal(other.title, 'landing');
+  advance(1200);
+  assert.deepEqual(saves, [['one', 'navigation', 400], ['two', 'navigation', 400], ['one', 'navigation', 850]]);
+});
+
+test('History retention evicts the old binding without rewriting a newer duplicate', () => {
+  const { open, saves, advance } = visitFixture(), a = open(), b = open(2);
+  const oldest = a.commit();
+  a.data.history.unshift(...Array(4999).fill({ title: 'Other' }));
+  const latest = b.commit();
+  advance(450);
+  a.title('Evicted');
+  assert.equal(a.data.history.length, 5000);
+  assert.equal(a.data.history.includes(oldest), false);
+  assert.equal(oldest.title, 'landing');
+  assert.equal(latest.title, 'landing');
+  advance(1200);
+  assert.equal(saves.length, 1);
+});
+
+for (const interval of [200, 1000]) {
+  test('History bounds live title changes every ' + interval + ' ms', () => {
+    const { open, saves, advance, disk } = visitFixture(), a = open();
+    const row = a.commit();
+    a.title('Start');
+    for (let t = interval; t <= 5000; t += interval) {
+      advance(t);
+      a.title('Count ' + t);
+    }
+    advance(6000);
+    assert.equal(a.tab.title, 'Count 5000');
+    assert.equal(row.title, interval === 200 ? 'Count 800' : 'Start');
+    assert.deepEqual(disk.get('one').history, [row]);
+    assert.deepEqual(saves.map(s => s[2]), interval === 200 ? [400, 800, 1200] : [400]);
+  });
+}
+
+for (const scope of ['bookmarks', 'full']) {
+  test('History merges a delayed title without moving a pending ' + scope + ' save', () => {
+    const { open, saves, advance, saveAcc, disk } = visitFixture(), a = open();
+    const row = a.commit('Initial');
+    advance(500);
+    saveAcc('one', scope);
+    advance(700);
+    a.title('Settled');
+    advance(899);
+    assert.equal(saves.length, 1);
+    advance(900);
+    assert.deepEqual(disk.get('one').history, [row]);
+    assert.equal(row.title, 'Settled');
+    advance(1000);
+    a.title('Live only');
+    advance(2000);
+    assert.equal(a.tab.title, 'Live only');
+    assert.equal(row.title, 'Settled');
+    assert.deepEqual(saves.slice(1), scope === 'full' ? [['one', 'full', 900]] :
+      [['one', 'navigation', 900], ['one', 'bookmarks', 900]]);
+  });
+}
+
+test('History limits bursts, resets on reload and preserves the last correction on close', () => {
+  const { open, advance, flushAccounts, disk, accountCache, windows } = visitFixture();
+  const a = open(), first = a.commit();
+  for (let i = 1; i <= 8; i++) { advance(i * 10); a.title('Title ' + i); }
+  assert.equal(first.title, 'Title 5');
+  assert.equal(a.tab.title, 'Title 8');
+  a.start();
+  const second = a.commit();
+  advance(780);
+  a.title('Reloaded');
+  windows.delete(1);
+  a.title('Closed');
+  flushAccounts();
+  accountCache.set('one', structuredClone(disk.get('one')));
+  const restored = open();
+  restored.title('No commit');
+  assert.deepEqual(restored.data.history, [second, first]);
+  assert.deepEqual(restored.data.history.map(r => r.title), ['Reloaded', 'Title 5']);
+});
+
+test('History accepts one slow main-frame finish without delaying bookmarks or following counters', () => {
+  const { open, advance, saveAcc, disk, saves } = visitFixture(), a = open();
+  const row = a.commit('local.invalid/landing');
+  advance(1100);
+  saveAcc('one', 'bookmarks');
+  advance(1200);
+  a.title('Silver Kestrel');
+  assert.equal(row.title, 'local.invalid/landing');
+  advance(1300);
+  a.finish();
+  assert.equal(row.title, 'Silver Kestrel');
+  a.title('Counter');
+  a.finish();
+  advance(2000);
+  assert.equal(a.tab.title, 'Counter');
+  assert.equal(row.title, 'Silver Kestrel');
+  assert.deepEqual(disk.get('one').history, [row]);
+  assert.deepEqual(saves, [['one', 'navigation', 400], ['one', 'navigation', 1500], ['one', 'bookmarks', 1500]]);
+});
+
+test('History consumes a no-op finish and keeps the original post-load grace only', () => {
+  for (const title of ['Useful', '', '  ', 'https://local.invalid/landing', 'local.invalid/landing']) {
+    const { open, advance, saves } = visitFixture(), a = open();
+    const row = a.commit('Useful');
+    advance(1200);
+    a.wc.title = title;
+    a.finish();
+    a.title('Late');
+    a.finish();
+    advance(2000);
+    assert.equal(row.title, 'Useful');
+    assert.equal(saves.length, 1);
+  }
+  const { open, advance } = visitFixture(), a = open(), row = a.commit('Early');
+  a.finish();
+  advance(700);
+  a.title('Settled');
+  advance(1200);
+  a.title('Late');
+  a.finish();
+  assert.equal(row.title, 'Settled');
+});
+
+test('History rejects displaced finishes before and after a same-URL reload', () => {
+  const { open, advance, saves } = visitFixture(), a = open();
+  const old = a.commit('Old'), frame = a.wc.mainFrame;
+  a.start();
+  a.start();
+  a.wc.title = 'Displaced';
+  a.finish(frame);
+  const next = a.commit('Loading');
+  advance(1200);
+  a.title('Waiting');
+  a.finish(frame);
+  a.wc.emit('did-frame-finish-load', {}, false, 1, 2);
+  assert.equal(next.title, 'Loading');
+  a.title('Correct');
+  a.finish();
+  advance(2000);
+  assert.equal(old.title, 'Old');
+  assert.equal(next.title, 'Correct');
+  assert.deepEqual(a.data.history, [next, old]);
+  assert.deepEqual(saves, [['one', 'navigation', 400], ['one', 'navigation', 1600]]);
+});
+
+test('History never finishes a retired or removed visit, even after the early budget runs out', () => {
+  for (const retire of [
+    a => a.start(), a => a.wc.emit('did-navigate-in-page', {}, a.wc.getURL(), true),
+    a => a.wc.emit('did-fail-load', {}, -3, '', a.wc.getURL(), true),
+    a => { a.tab.failure = {}; }, a => { a.st.accountId = 'two'; },
+    a => { a.tab.view = null; }, a => { a.wc.mainFrame.detached = true; },
+    a => { a.data.history = []; }, a => { a.data.history[0] = { ...a.data.history[0] }; },
+  ]) {
+    const { open, advance, saves } = visitFixture(), a = open(), row = a.commit();
+    for (let i = 1; i <= 5; i++) a.title('Early ' + i);
+    advance(1200);
+    retire(a);
+    a.title('Wrong');
+    a.finish();
+    advance(2000);
+    assert.equal(row.title, 'Early 5');
+    assert.equal(saves.length, 1);
+  }
+});
+
+test('History keeps one healthy finish after five changes and ignores HTTP error finishes', () => {
+  for (const status of [200, 503]) {
+    const { open, advance, saves } = visitFixture(), a = open();
+    const row = a.commit('Initial', status);
+    for (let i = 1; i <= 5; i++) a.title('Early ' + i);
+    advance(1200);
+    a.title('Finished');
+    a.finish();
+    a.title('Later');
+    a.finish();
+    advance(1800);
+    assert.equal(row.title, status === 200 ? 'Finished' : 'Early 5');
+    assert.equal(a.tab.title, 'Later');
+    assert.equal(saves.length, status === 200 ? 2 : 1);
+  }
+});
