@@ -355,15 +355,15 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
 // Search engine selector in concurrent Settings documents.
 const tick=require('node:timers/promises').setImmediate;
 function engineFixture(t){
-  const store={searchEngine:'google'}, writes=[];
+  const store={searchEngine:'google',downloadDir:'/fixture/old'}, writes=[];
   function open(){
     const w=new JSDOM(html,{url:'https://settings.invalid/',pretendToBeVisual:true,runScripts:'outside-only'}).window;
     t.after(()=>w.close());
-    const d=w.document, se=d.getElementById('se'), saved=d.getElementById('saved');
+    const d=w.document, se=d.getElementById('se'), saved=d.getElementById('saved'), dl=d.getElementById('dl');
     let focus=false,hidden=false;
     d.hasFocus=()=>focus;
     Object.defineProperty(d,'hidden',{get:()=>hidden});
-    const reads=[],saves=[];
+    const reads=[],saves=[],folderSaves=[];
     w.dexerion={on(){},async invoke(k,patch){
       if(k==='dex:settings'){
         const request=Promise.withResolvers();
@@ -372,6 +372,11 @@ function engineFixture(t){
       }
       if(k==='dex:settings-save'){
         if('showBookmarksBar' in patch)return {...store,...patch};
+        if('downloadDir' in patch){
+          const request=Promise.withResolvers();
+          folderSaves.push({...request,commit(){store.downloadDir=patch.downloadDir;request.resolve({...store});}});
+          return request.promise;
+        }
         assert.deepEqual(Object.keys(patch),['searchEngine']);
         const request=Promise.withResolvers();
         saves.push({...request,commit(){
@@ -384,8 +389,10 @@ function engineFixture(t){
       return ({'dex:logins':[],'dex:default-status':{supported:false},'dex:ai-status':{hasKey:false},'dex:ai-memory-list':[],'dex:update-status':{supported:false},'dex:memory':new Promise(()=>{})})[k]??null;
     }};
     for(const script of d.querySelectorAll('script:not([src])'))w.eval(script.textContent);
-    return {se,saved,reads,saves,close:()=>w.close(),
-      async reply(index=-1,value=store.searchEngine){reads.at(index).resolve({searchEngine:value});await tick();},
+    return {se,dl,saved,reads,saves,folderSaves,close:()=>w.close(),
+      async reply(index=-1,value=store.searchEngine,downloadDir=store.downloadDir){reads.at(index).resolve({searchEngine:value,downloadDir});await tick();},
+      typeFolder(value){dl.value=value;dl.dispatchEvent(new w.Event('input'));},
+      saveFolder(){dl.dispatchEvent(new w.Event('change'));},
       focus(value=true){focus=value;w.dispatchEvent(new w.Event(value?'focus':'blur'));},
       visible(value){hidden=!value;d.dispatchEvent(new w.Event('visibilitychange'));},
       page(value){w.dispatchEvent(new w.Event(value?'pageshow':'pagehide'));},
@@ -523,4 +530,66 @@ test('peer commits during uninterrupted focus are sampled on next return only',a
   assert.equal(b.reads.length,2);assert.equal(b.se.value,'google');
   b.focus(false);b.focus();await b.reply();assert.equal(b.se.value,'bing');
   assert.equal(b.reads.length,3);assert.deepEqual(f.writes,['bing']);
+});
+
+test('Download location shares the existing foreground pull without disturbing an active draft',async t=>{
+  const f=engineFixture(t),a=f.open(),b=f.open();
+  await a.reply();await b.reply();
+  a.typeFolder('/fixture/new');a.saveFolder();a.folderSaves[0].commit();await tick();
+  b.focus();await b.reply();
+  assert.equal(b.dl.value,'/fixture/new');
+  assert.equal(b.reads.length,2);
+  b.focus(false);b.focus();b.dl.focus();
+  b.typeFolder('/fixture/draft');
+  await b.reply(-1,'bing','/fixture/elsewhere');
+  assert.equal(b.dl.value,'/fixture/draft');
+  assert.equal(b.se.value,'bing');
+  assert.equal(b.folderSaves.length,0);
+});
+
+test('Download location ignores a stale foreground response across a local save',async t=>{
+  const f=engineFixture(t),a=f.open();await a.reply();
+  a.focus();
+  a.typeFolder('/fixture/local');a.saveFolder();a.folderSaves[0].commit();await tick();
+  await a.reply(-1,'google','/fixture/stale');
+  assert.equal(a.dl.value,'/fixture/local');
+  a.focus(false);a.focus();await a.reply(-1,'google','/fixture/later');
+  assert.equal(a.dl.value,'/fixture/later');
+  assert.equal(a.reads.length,3);
+});
+
+test('a pending folder recovery never repaints text typed after the save started',async t=>{
+  const f=engineFixture(t),a=f.open();await a.reply();a.focus();
+  a.typeFolder('/fixture/rejected');a.saveFolder();
+  a.typeFolder('/fixture/new-draft');
+  a.folderSaves[0].reject(Error('Fictional rejected write'));
+  await tick();
+  assert.equal(a.reads.length,3);
+  await a.reply(2,'google','/fixture/committed');
+  assert.equal(a.dl.value,'/fixture/new-draft');
+  await a.reply(1,'bing','/fixture/stale');
+  assert.equal(a.dl.value,'/fixture/new-draft');
+  assert.equal(a.se.value,'bing');
+});
+
+test('a focus read begun while a folder save is pending never owns the folder display',async t=>{
+  const f=engineFixture(t),a=f.open();await a.reply();
+  a.typeFolder('/fixture/local');a.saveFolder();
+  a.focus();
+  a.folderSaves[0].commit();await tick();
+  await a.reply(-1,'bing','/fixture/stale');
+  assert.equal(a.dl.value,'/fixture/local');
+  assert.equal(a.se.value,'bing');
+  assert.equal(a.reads.length,2);
+});
+
+test('the focus read leaves an untouched but focused folder field alone',async t=>{
+  const f=engineFixture(t),a=f.open();await a.reply();
+  a.focus();a.dl.focus();
+  await a.reply(-1,'bing','/fixture/elsewhere');
+  assert.equal(a.dl.value,'/fixture/old');
+  assert.equal(a.se.value,'bing');
+  a.dl.blur();a.focus(false);a.focus();
+  await a.reply(-1,'bing','/fixture/elsewhere');
+  assert.equal(a.dl.value,'/fixture/elsewhere');
 });

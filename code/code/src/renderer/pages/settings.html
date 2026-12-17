@@ -675,6 +675,7 @@ initDownloadRule();
   const engine=document.getElementById('se'), engineToast=document.getElementById('saved');
   let retired=0, away=false, active=document.hasFocus()&&!document.hidden, visit=0;
   let reading=true, due=false, pending=0, edit=0, accepted=0, committed, failed=false;
+  let captureDownloadDir;
   function leaveEngine(){
     active=due=false;
     visit++;
@@ -687,11 +688,13 @@ initDownloadRule();
     reading=true;
     due=false;
     const request=visit;
+    const refreshDownloadDir=captureDownloadDir?.();
     const latest=await window.dexerion.invoke('dex:settings').catch(()=>null);
     reading=false;
     if(request===visit&&latest&&!document.hidden&&document.hasFocus()){
       committed=latest.searchEngine;
       engine.value=committed;
+      refreshDownloadDir?.(latest.downloadDir);
     }
     if(due)void refreshEngine();
   }
@@ -1177,6 +1180,30 @@ initDownloadRule();
     const get=()=>type==='flag'?el.checked:type==='number'?Number(el.value):el.value;
     const set=value=>{if(type==='flag')el.checked=Boolean(value);else el.value=String(value);};
     if(!Object.hasOwn(lastCommitted,key))lastCommitted[key]=get();
+    if(key==='downloadDir'){
+      // Reuse the foreground read, without taking ownership of a draft.
+      let edit=0,pending=0,shown=el.value;
+      const paint=value=>{set(value);shown=el.value;};
+      const idle=()=>el.isConnected&&document.activeElement!==el&&!pending&&el.value===shown;
+      captureDownloadDir=()=>{
+        if(!idle())return;
+        const revision=edit;
+        return value=>{
+          if(typeof value!=='string'||revision!==edit||!idle())return;
+          lastCommitted[key]=value;
+          paint(value);
+        };
+      };
+      el.addEventListener('input',()=>{edit++;});
+      el.onchange=async()=>{
+        const revision=++edit;
+        pending++;
+        try{
+          await saveField(key,get(),value=>{if(revision===edit)paint(value);});
+        }finally{pending--;}
+      };
+      return;
+    }
     el.onchange=()=>saveField(key,get(),set);
   }
   for(const [id,key,type] of [
