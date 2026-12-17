@@ -260,20 +260,43 @@ function bookmarkWindowTabs(bookmarks, tabs, now = Date.now()) {
 }
 
 function editBookmarkFolder(bookmarks, change) {
-  const { action, id, name: rawName, parentId, root: requestedRoot } = change || {};
+  const { action, id, name: rawName, root: requestedRoot, expected } = change || {};
   if (action !== 'create' && action !== 'update') throw new Error('Unknown folder action.');
-  const name = typeof rawName === 'string' ? rawName.trim() : '';
+  let name = typeof rawName === 'string' ? rawName.trim() : '';
+  let { parentId } = change;
   if (!name || name.length > bookmarkTree.MAX_NAME || /[\u0000-\u001f\u007f]/.test(name)) {
     throw new Error('Enter a folder name of 1–120 characters on one line.');
   }
   const folders = Array.isArray(bookmarks.tabFolders) ? bookmarks.tabFolders : [];
   const tree = bookmarkTree.build(folders);
+  const current = action === 'update' ? tree.folders.get(id) : null;
+  if (action === 'update' && expected !== undefined) {
+    const isParent = value => value === null || (typeof value === 'string' && !!value);
+    if (!expected || typeof expected.name !== 'string' || !isParent(expected.parentId) || !isParent(parentId)) {
+      throw new Error('Invalid bookmark folder edit.');
+    }
+    if (!current || folders.filter(folder => folder?.id === id).length !== 1 ||
+        requestedRoot !== tree.rootOf(id)) throw new Error('Choose an editable bookmark folder.');
+    const resolveEdit = (edited, initial, live) => {
+      if (edited === initial) return live;
+      if (live === initial || live === edited) return edited;
+      throw new Error('This folder changed while you were editing. Your changes were not saved. Close and reopen Edit folder to try again.');
+    };
+    // Treat the old editor values as a baseline, not an authoritative update.
+    name = resolveEdit(name, expected.name.trim(), tree.label(id).trim());
+    parentId = resolveEdit(parentId, expected.parentId, tree.parents.get(id));
+    if (!name || name.length > bookmarkTree.MAX_NAME || /[\u0000-\u001f\u007f]/.test(name)) {
+      throw new Error('Enter a folder name of 1–120 characters on one line.');
+    }
+    if (parentId !== null && folders.filter(folder => folder?.id === parentId).length > 1) {
+      throw new Error('Choose a unique destination folder.');
+    }
+  }
   if (parentId !== null && !tree.folders.has(parentId)) throw new Error('That destination folder no longer exists.');
   const parentPath = tree.ancestors(parentId);
   if (parentPath.some(ancestor => tree.parents.get(ancestor) !== (tree.folders.get(ancestor).parentId ?? null))) {
     throw new Error('Move that folder to Other bookmarks before using it as a destination.');
   }
-  const current = action === 'update' ? tree.folders.get(id) : null;
   if (action === 'update' && !current) throw new Error('Choose an editable bookmark folder.');
   if (action === 'create' && folders.length >= bookmarkTree.MAX_FOLDERS) throw new Error('The bookmark folder limit has been reached.');
   if (current && parentPath.includes(id)) throw new Error('A folder cannot be moved inside itself or one of its subfolders.');

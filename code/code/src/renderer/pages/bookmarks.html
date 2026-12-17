@@ -88,6 +88,8 @@ function openEditor(mode, options={}){
   nameField.required=!moving;
   nameField.value=mode==='update'?tree.label(options.id):'';
   setDestinations({moving,root,excluded:mode==='update'?options.id:null,selected:options.destination||root});
+  if(mode==='update')current.expected={name:nameField.value,
+    parentId:destination.value==='bar'||destination.value==='other'?null:destination.value};
   formError.hidden=true;
   folderSubmit.textContent=moving?'Move bookmark':mode==='create'?'Create folder':'Save folder';
   editor.showModal();
@@ -135,6 +137,7 @@ $('folder-editor-form').onsubmit=async event=>{
       const folder=await window.dexerion.invoke('dex:bookmark-folder-edit',{
         action:current.mode,id:current.id,name:nameField.value,
         parentId:chosen==='bar'||chosen==='other'?null:chosen,root:current.root,
+        ...(current.expected?{expected:current.expected}:{}),
       });
       revealFolder=folder.id;
       $('bookmarks-organizer-status').textContent=current.mode==='create'?'Folder created.':'Folder saved.';

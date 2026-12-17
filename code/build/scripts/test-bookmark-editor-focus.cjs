@@ -306,3 +306,116 @@ for (const [prior,early,onward] of [
     assert.ok(f.d.activeElement === expected);
   });
 }
+
+
+async function folderEdits(t, {lag = false} = {}) {
+  const {editBookmarkFolder} = require('../../code/src/main/browser-parity');
+  let bookmarks = {
+    roots: {bar:[],other:[]},
+    tabFolders: [
+      {id:'source',name:'Initial name',parentId:null,kind:'custom'},
+      {id:'first',name:'First destination',parentId:null,kind:'custom'},
+      {id:'second',name:'Second destination',parentId:null,kind:'custom'},
+    ],
+  };
+  const observers = [], changes = [];
+  let fail = false;
+  const make = () => {
+    const {window} = new JSDOM(read('src/renderer/pages/bookmarks.html'), {runScripts:'outside-only'});
+    t.after(() => window.close());
+    const {document:d} = window;
+    const q = selector => d.querySelector(selector), dialog = q('dialog');
+    d.hasFocus = () => true;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; dialog.dispatchEvent(new window.Event('close')); };
+    window.dexerion = {
+      on(channel, notify) { if (channel === 'dex:bookmarks-changed') observers.push(notify); },
+      async invoke(channel, change) {
+        if (channel === 'dex:get-state') return {bookmarks:structuredClone(bookmarks)};
+        assert.equal(channel, 'dex:bookmark-folder-edit');
+        const result = editBookmarkFolder(bookmarks, change);
+        if (fail) throw Error('Could not save your bookmarks.');
+        bookmarks = result.bookmarks;
+        changes.push(change);
+        if (!lag) for (const notify of observers) notify();
+        return result.folder;
+      },
+    };
+    for (const asset of ['page-theme.js','bookmark-tree.js']) window.eval(read('assets/'+asset));
+    window.eval(q('script:not([src])').textContent);
+    const name = q('#folder-name'), destination = q('#folder-destination');
+    return {
+      dialog, name, destination, error:q('#folder-editor-error'),
+      open() { q('[data-folder=source] .folder-actions button').click(); },
+      async save({rename,move} = {}) {
+        if (rename !== undefined) name.value = rename;
+        if (move !== undefined) destination.value = move;
+        q('#folder-editor-form').dispatchEvent(new window.Event('submit', {cancelable:true}));
+        await flush();
+      },
+    };
+  };
+  const a = make(), b = make();
+  await flush();
+  a.open();
+  b.open();
+  return {a,b,changes,live:() => bookmarks.tabFolders.find(f => f.id === 'source'), failWrites:value => { fail = value; }};
+}
+
+for (const [label, before, after, lag] of [
+  ['a move preserves a rename, even before a peer receipt', {rename:'Peer rename'}, {move:'first'}, true],
+  ['a rename preserves a move', {move:'first'}, {rename:'Peer rename'}, false],
+]) {
+  test(label, async t => {
+    const {a,b,live,changes} = await folderEdits(t, {lag});
+    await b.save(before);
+    await a.save(after);
+    assert.deepEqual([live().name,live().parentId], ['Peer rename','first']);
+    assert.equal(changes.length, 2);
+    assert.equal(a.dialog.open, false);
+  });
+}
+
+for (const [label, first, second] of [
+  ['rename', {rename:'Peer rename'}, {rename:'My rename', move:'first'}],
+  ['move', {move:'second'}, {rename:'My rename', move:'first'}],
+]) {
+  test('a conflicting '+label+' keeps the editor and saves neither field', async t => {
+    const {a,b,live,changes} = await folderEdits(t, {lag:true});
+    await b.save(first);
+    const previous = live();
+    await a.save(second);
+    assert.equal(live(), previous);
+    assert.equal(changes.length, 1);
+    assert.equal(a.dialog.open, true);
+    assert.equal(a.name.value, 'My rename');
+    assert.equal(a.destination.value, 'first');
+    assert.equal(a.name.ownerDocument.activeElement, a.name);
+    assert.equal(a.error.hidden, false);
+    assert.match(a.error.textContent, /changed while you were editing/);
+  });
+}
+
+test('same value converges; ordinary write failure keeps the original edit available for retry', async t => {
+  const {a,b,live,changes,failWrites} = await folderEdits(t, {lag:true});
+  await b.save({rename:'Same rename'});
+  failWrites(true);
+  await a.save({rename:'Same rename',move:'first'});
+  assert.equal(changes.length, 1);
+  assert.equal(live().parentId, null);
+  assert.equal(a.dialog.open, true);
+  assert.match(a.error.textContent, /Could not save/);
+  failWrites(false);
+  await a.save();
+  assert.deepEqual([live().name,live().parentId], ['Same rename','first']);
+});
+
+test('both same-tick save orders compose edits from the same original snapshot', async t => {
+  for (const order of [0,1]) {
+    const {a,b,live,changes} = await folderEdits(t, {lag:true});
+    const actions = [() => a.save({rename:'Concurrent rename'}), () => b.save({move:'second'})];
+    await Promise.all([actions[order](),actions[1-order]()]);
+    assert.deepEqual([live().name,live().parentId], ['Concurrent rename','second']);
+    assert.equal(changes.length, 2);
+  }
+});
