@@ -604,3 +604,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-261:** Verified the New Tab task due-date change landed exactly as reviewed on E-dev `1b9498a`. Both reviewed files match and the 20 offline checks apply. S-Release and workflows are unchanged; installed speed remains unmeasured.
 
 - **DEXI-DEXERION-262:** The Saved Sessions rename patch passed 17 offline checks. It starts from the latest displayed name, refuses to overwrite a conflicting rename, and leaves the draft available to copy. Awaiting exact landing; installed behavior remains untested.
+
+- **DEXI-DEXERION-263:** Verified the Saved Sessions rename fix landed exactly as reviewed on E-dev `1faa9f1`. The four reviewed files match and the 17 scoped offline checks apply. S-Release and workflows are unchanged; installed behavior remains untested.
