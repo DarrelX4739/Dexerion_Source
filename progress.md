@@ -610,3 +610,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-264:** The tab rail redraw patch passed 48 offline checks. Group disclosure and deferred drag updates behaved as expected, and a valid title/URL change with pipe characters no longer suppresses a redraw. Awaiting exact landing; no installed speed gain has been measured.
 
 - **DEXI-DEXERION-265:** Verified the tab rail redraw patch landed exactly as reviewed on E-dev `f0d3d19`. Both reviewed files match and the 48 offline checks apply. S-Release and workflows are unchanged; native drag and installed performance remain untested.
+
+- **DEXI-DEXERION-266:** The browser-label patch passed 47 offline checks. Repeated loading updates no longer rewrite unchanged labels in the fixture; real label changes, address-bar composition, and avatar recovery still worked. Awaiting exact landing; installed performance remains unmeasured.
