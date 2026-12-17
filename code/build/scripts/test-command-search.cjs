@@ -110,3 +110,126 @@ test('a selected result claims the destination, never the cancel return path', (
   assert.throws(()=>f.choose('foreign','a'),/no longer open/);
   assert.deepEqual(f.effects,['layout','layout','window','destination']);
 });
+
+function drawerFixture(shell, ranking, source) {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM(`<!doctype html><button id="rail-tab-search">Tab search</button><button id="opener">Menu</button>
+    <dialog id="workspace-dialog"></dialog><dialog id="command-dialog"><label id="command-label"></label>
+    <input id="command-query"><div id="command-results"></div></dialog><div id="browser-command-status"></div>`,
+  {url:'https://fixture.invalid/',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window,d=w.document,dialog=d.querySelector('#command-dialog'),input=d.querySelector('#command-query');
+  const calls=[],pending=[];let parses=0;
+  const NativeURL=w.URL;
+  w.URL=class extends NativeURL {constructor(value,...rest){parses++;super(value,...rest);}};
+  w.HTMLElement.prototype.scrollIntoView=function(){};
+  dialog.showModal=()=>{dialog.open=true;};
+  dialog.close=()=>{dialog.open=false;dialog.dispatchEvent(new w.Event('close'));};
+  w.source=source;
+  w.dexerion={invoke(name,...args){
+    calls.push([name,...args]);
+    if(name==='dex:search-open-tabs')return new Promise(resolve=>pending.push(resolve));
+    return Promise.resolve(true);
+  }};
+  w.eval(ranking);
+  const start=shell.indexOf("const commandDialog = $('#command-dialog');");
+  const cut=shell.indexOf('function cycleTab(',start), end=cut<0?shell.length:cut;
+  if(start<0||end<start)throw Error('Missing drawer entry points');
+  w.eval(`let S=window.source;const $=s=>document.querySelector(s);
+  const workspaceDialog=$('#workspace-dialog'), closeMenu=()=>{};
+  const commandPaletteMenuMarkup='<button class="mitem" data-m="new-tab"><span class="tx">New tab</span><kbd>Ctrl+T</kbd></button>';
+  `+shell.slice(start,end)+`\nwindow.menuFixture = menuAction;
+  window.setSourceFixture = value=>{S=value;};`);
+  const key=(key,props={})=>input.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,...props}));
+  const set=(value)=>{input.value=value;input.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const labels=()=>Array.from(d.querySelectorAll('#command-results button'),b=>({
+    key:b.id,title:b.querySelector('span').textContent,meta:b.querySelector('small').textContent,active:b.getAttribute('aria-selected'),
+  }));
+  return {w,d,input,dialog,calls,pending,key,set,labels,parses:()=>parses,
+    openTabSearch(){d.querySelector('#rail-tab-search').click();},
+    openPalette(invocation){w.menuFixture('command-palette',invocation);},
+    close(){dialog.close();},
+    setState(value){w.setSourceFixture(value);},
+    release(){dom.window.close();},
+  };
+}
+
+test('both drawers prepare only their current tab snapshot and preserve keyboard ownership', async t=>{
+  const shell=fs.readFileSync(require.resolve('../../code/src/renderer/shell.js'),'utf8');
+  const ranking=fs.readFileSync(require.resolve('../../code/src/renderer/command-search.js'),'utf8');
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const seed={winId:'here',active:'seed',tabs:[{id:'seed',title:'Seed',url:'https://seed.fixture.invalid/'}]};
+  const rows=[
+    {winId:'other',id:'a',title:'Docs',url:'https://www.docs.fixture.invalid/alpha',workspaceName:'Research'},
+    {winId:'here',id:'b',title:'Docs',url:'https://wiki.fixture.invalid/beta',workspaceName:'Work'},
+    {winId:'here',id:'c',title:'Shallow',url:'data:text/plain,fixture'},
+  ];
+  const repeated=[];
+  for(const tabsOnly of [true,false]){
+    const f=drawerFixture(shell,ranking,seed);
+    t.after(()=>f.release());
+    const opener=f.d.querySelector('#opener');
+    opener.focus();
+    if(tabsOnly)f.openTabSearch();else f.openPalette(77);
+    assert.equal(f.d.activeElement,f.input);
+    f.input.dispatchEvent(new f.w.Event('compositionstart'));
+    f.set('ＤＯＣＳ'); f.key('Enter',{isComposing:true});
+    f.pending.shift()(rows); await tick();
+    assert.equal(f.dialog.open,true);
+    assert.ok(f.labels().some(row=>row.title==='Seed'));
+    f.input.dispatchEvent(new f.w.Event('compositionend'));
+    assert.deepEqual(f.labels().map(row=>row.title),['Docs','Docs']);
+    assert.equal(f.labels()[0].meta,'Other window · Research · https://www.docs.fixture.invalid/alpha');
+
+    const before=f.parses();
+    f.set('  other window   research  ');
+    assert.equal(f.labels().length,1);
+    f.set('data:text/plain');
+    assert.deepEqual(f.labels().map(row=>row.title),['Shallow']);
+    f.set('ＤＯＣＳ');
+    repeated.push(f.parses()-before);
+
+    f.setState({...seed,winId:'other'});
+    f.set('docs');
+    assert.equal(f.labels()[0].meta,'Research · https://www.docs.fixture.invalid/alpha');
+    f.setState(seed);
+    f.set('docs');
+
+    if(tabsOnly){
+      f.key('ArrowDown');
+      assert.equal(f.input.getAttribute('aria-activedescendant'),'command-option-1');
+      f.key('Enter'); await tick();
+      assert.deepEqual(f.calls.slice(-2),[['dex:command-palette-visible',false],['dex:focus-search-tab','here','b']]);
+    }else{
+      f.set('new tab');
+      f.key('Enter'); await tick();
+      assert.deepEqual(f.calls.slice(-2),[['dex:command-palette-visible',false],['dex:new-tab','dexerion://newtab',false]]);
+      assert.ok(f.calls.some(call=>call[0]==='dex:command-palette-visible'&&call[1]===true&&call[2]===77));
+    }
+
+    opener.focus();
+    f.openPalette();
+    const superseded=f.pending.shift();
+    f.key('Escape');
+    assert.equal(f.d.activeElement,opener);
+    f.openPalette();
+    const owned=f.pending.shift();
+    superseded([{id:'old',winId:'old',title:'Retired snapshot',url:'https://old.fixture.invalid/'}]);
+    await tick();
+    assert.ok(!f.labels().some(row=>row.title==='Retired snapshot'));
+    owned(rows); await tick();
+    f.set('docs');
+    assert.deepEqual(f.labels().map(row=>row.title),['Docs','Docs']);
+  }
+  assert.deepEqual(repeated,[0,0],'unchanged drawer snapshots must not reparse URLs on input');
+});
+
+test('prepared command ranking preserves cap, scores and stable tied rows',()=>{
+  const {compile}=require('../../code/src/renderer/command-search');
+  const snapshots=Array.from({length:100},(_,id)=>({key:id,title:id%2?'ＤＯＣＳ':'Docs',domain:'memo.invalid',meta:'Research',aliases:'inspect'}));
+  const search=compile(snapshots);
+  for(const input of ['','ＤＯＣＳ','memo','Research docs','inspect','no matches']){
+    assert.deepEqual(search(input),rank(snapshots,input));
+    assert.deepEqual(search(input,1),rank(snapshots,input,1));
+  }
+  assert.equal(search('docs').length,80);
+});

@@ -2184,7 +2184,7 @@ $('#workspace-remove-confirm').onclick = () => {
 const commandDialog = $('#command-dialog');
 const commandQuery = $('#command-query');
 const commandResults = $('#command-results');
-let commandActions, commandComposing = false, commandAccepted = false;
+let commandActions, commandComposing = false, commandAccepted = false, commandSearchSnapshot;
 let commandTabsOnly = false, commandTabs = [], commandFetch = 0, commandItems = [], commandIndex = 0, commandStatusTimer, commandReturnFocus;
 const browserCommands = new Set([
   'bookmark-all-tabs', 'reader', 'save-reading', 'json-view', 'print', 'save-page',
@@ -2208,11 +2208,21 @@ function drawCommandItems(preserveSelection = false) {
     commandActions = [...template.content.querySelectorAll('.mitem[data-m]')]
       .map(b => ({ key: 'action:' + b.dataset.m, aliases: b.dataset.m.replaceAll('-', ' '), title: b.querySelector('.tx').textContent.trim(), meta: b.querySelector('kbd')?.textContent || '', action: () => menuAction(b.dataset.m, b.dataset.m === 'bookmark' ? 'explicit-bookmark-choice' : undefined) }));
   }
-  const actions = commandTabsOnly ? [] : commandActions;
-  const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
-    domain: (() => { try { return new URL(t.url).hostname.replace(/^www\./i, ''); } catch { return ''; } })(),
-    title: t.title || t.url || 'New tab', meta: (t.winId !== S?.winId ? 'Other window · ' : '') + (t.workspaceName ? t.workspaceName + ' · ' : '') + (t.url || ''), action: () => window.dexerion.invoke('dex:focus-search-tab', t.winId, t.id) }));
-  commandItems = window.DexCommandSearch.rank([...actions, ...tabs], commandQuery.value);
+  const winId = S?.winId;
+  // Search only the rows owned by this drawer snapshot. A replacement from
+  // the same open request must rebuild metadata before the next query.
+  if (!commandSearchSnapshot || commandSearchSnapshot.tabs !== commandTabs ||
+      commandSearchSnapshot.tabsOnly !== commandTabsOnly || commandSearchSnapshot.winId !== winId) {
+    const actions = commandTabsOnly ? [] : commandActions;
+    const tabs = commandTabs.map(t => ({ key: 'tab:' + t.winId + ':' + t.id,
+      domain: (() => { try { return new URL(t.url).hostname.replace(/^www\./i, ''); } catch { return ''; } })(),
+      title: t.title || t.url || 'New tab', meta: (t.winId !== winId ? 'Other window · ' : '') + (t.workspaceName ? t.workspaceName + ' · ' : '') + (t.url || ''), action: () => window.dexerion.invoke('dex:focus-search-tab', t.winId, t.id) }));
+    commandSearchSnapshot = {
+      tabs: commandTabs, tabsOnly: commandTabsOnly, winId,
+      rank: window.DexCommandSearch.compile([...actions, ...tabs]),
+    };
+  }
+  commandItems = commandSearchSnapshot.rank(commandQuery.value);
   commandIndex = selected ? Math.max(0, commandItems.findIndex(item => item.key === selected)) : 0;
   commandResults.replaceChildren();
   for (const [i, item] of commandItems.entries()) {
@@ -2278,6 +2288,7 @@ $('#rail-tab-search')?.addEventListener('click', () => {
 });
 commandDialog.addEventListener('close', () => {
   if (!commandDialog.open) {
+    commandSearchSnapshot = null;
     commandComposing = false;
     commandQuery.setAttribute('aria-expanded', 'false');
     commandQuery.removeAttribute('aria-activedescendant');
