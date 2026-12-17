@@ -15,10 +15,10 @@ function serialize(artifact) {
   return { ok: true, kind: checked.artifact.kind, html: artifactHtml(checked.artifact) };
 }
 
-async function viewer(t, chatId = 'c', annotations = []) {
+async function viewer(t, chatId = 'c', annotations = [], options = {}) {
   const read = file => fs.readFileSync(path.join(__dirname, '../../code', file), 'utf8');
   const { window: w } = new JSDOM(read('src/renderer/pages/report.html'), {
-    runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://fixture.test/?chat=c&i=0&b=1',
+    runScripts: 'outside-only', pretendToBeVisual: true, url: options.url || 'https://fixture.test/?chat=c&i=0&b=1',
   });
   t.after(() => w.close());
   const d = w.document, el = id => d.getElementById(id);
@@ -31,7 +31,8 @@ async function viewer(t, chatId = 'c', annotations = []) {
   Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async html => io.writes.push(html) } });
   w.dexerion = { invoke(name, data) {
     if (name === 'dex:ai-chat-open' && io.reads++) return Promise.resolve(io.chat);
-    if (name === 'dex:ai-chat-open') return Promise.resolve({ id: chatId, messages: [message] });
+    if (name === 'dex:ai-chats-list') return Promise.resolve([{ id: 'c' }]);
+    if (name === 'dex:ai-chat-open') return Promise.resolve(options.missingChat ? null : { id: chatId, messages: options.messages || [message] });
     if (name === 'dex:ai-artifact-html') {
       const artifact = structuredClone(data.artifact);
       io.requests.push(artifact);
@@ -714,3 +715,36 @@ for (const state of ['pending', 'refused']) {
     });
   }
 }
+
+for (const [caseName, slot, extras] of [
+  ['a missing index', 3, []],
+  ['an index now occupied by a Website', 1, [{ id: 'site', artifact: { kind: 'site', title: 'Unrelated site' } }]],
+]) {
+  test('an explicit Report target fails closed for ' + caseName, async t => {
+    const first = { id: 'new-report', artifact: { kind: 'report', title: 'New unrelated report', blocks: [{ type: 'paragraph', text: 'New body' }] } };
+    const { d, io } = await viewer(t, 'c', [], {
+      url: 'https://fixture.test/?chat=c&i=' + slot,
+      messages: [first, ...extras],
+    });
+    assert.equal(d.querySelector('.err')?.textContent, 'This report is no longer available.');
+    assert.equal(d.title, 'Report — Dexerion');
+    assert.equal(d.querySelector('.dxa-report'), null);
+    assert.equal(io.requests.length, 0);
+  });
+}
+
+test('Report exact selection, omitted-index discovery, and unavailable chat remain distinct', async t => {
+  const messages = [
+    { id: 'first', artifact: { kind: 'report', title: 'First report', blocks: [] } },
+    { id: 'second', artifact: { kind: 'report', title: 'Selected report', blocks: [] } },
+  ];
+  for (const [query, title] of [['?chat=c&i=1', 'Selected report'], ['?chat=c', 'First report'], ['', 'First report']]) {
+    const { d } = await viewer(t, 'c', [], { url: 'https://fixture.test/' + query, messages });
+    assert.equal(d.title, title + ' — Dexerion');
+  }
+  const { d } = await viewer(t, 'other', [], {
+    url: 'https://fixture.test/?chat=c&i=1', messages, missingChat: true,
+  });
+  assert.match(d.body.textContent, /This report is no longer available\./);
+  assert.equal(d.querySelector('.dxa-report'), null);
+});

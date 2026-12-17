@@ -1675,10 +1675,17 @@ body{margin:0;background:var(--pbg);color:var(--pfg)}
     if (!chat) throw new Error('This report is no longer available.');
     chatId = chat.id;
     const messages = chat.messages || [];
-    const found = Number.isInteger(index) && messages[index]
-      ? messages[index]
-      : messages.find((m) => m.artifact && m.artifact.kind === 'report');
-    if (!found || !found.artifact) throw new Error('This report is no longer available.');
+    // An explicit report card link identifies one stored message, not a
+    // request to discover a different report in the same chat.
+    const explicitSlot = Boolean(params.get('chat')) && /^\d+$/.test(params.get('i') || '') &&
+      Number.isSafeInteger(index);
+    const found = explicitSlot ? messages[index] :
+      (Number.isInteger(index) && messages[index]
+        ? messages[index]
+        : messages.find((m) => m.artifact && m.artifact.kind === 'report'));
+    if (!found || !found.artifact || (explicitSlot && found.artifact.kind !== 'report')) {
+      throw new Error('This report is no longer available.');
+    }
     message = found;
     const requestedIndex = index;
     index = messages.indexOf(found);
