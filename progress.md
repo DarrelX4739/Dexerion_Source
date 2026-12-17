@@ -596,3 +596,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-257:** Verified the Tab Search and Command Palette patch landed exactly as reviewed on E-dev `e048226`. The three reviewed files match and the ten offline checks apply. S-Release and workflows are unchanged; no installed performance gain was measured.
 
 - **DEXI-DEXERION-258:** The Bookmarks folder editing patch passed 79 offline checks. Separate rename and move edits from two windows are both preserved; conflicting changes to the same field are refused without discarding the draft. Awaiting exact landing; no installed-browser test ran.
+
+- **DEXI-DEXERION-259:** Verified the Bookmarks folder edit fix landed exactly as reviewed on E-dev `552043b`. Only the four reviewed files changed; the 79 scoped offline checks apply. S-Release and workflows are unchanged; no installed browser test ran.
+
+- **DEXI-DEXERION-260:** The New Tab task due-date patch passed 20 offline checks. Date and overdue labels matched the original across the tested time zones while reusing formatters during each refresh. Awaiting exact landing; installed speed remains unmeasured.
