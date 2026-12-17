@@ -588,3 +588,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-253:** Verified the Recently Closed fix landed exactly as reviewed on E-dev `3668c8f`. Only the four reviewed files changed; the 124 scoped offline checks apply. S-Release and workflows are unchanged. Installed behavior remains untested.
 
 - **DEXI-DEXERION-254:** The Linux Setup guidance patch passed 15 offline checks. If Setup can’t add a menu shortcut, it no longer tells users to open Dexerion from that menu. The patch is awaiting an exact branch landing. No installer was launched.
+
+- **DEXI-DEXERION-255:** Verified the Linux Setup guidance fix landed exactly as reviewed on E-dev `58ef9d5`. Only the three reviewed files changed; the 15 scoped offline checks apply. S-Release and workflows are unchanged. Packaged installer and updater behavior remain untested.
