@@ -610,10 +610,18 @@ q.focus();
     if(!attempt.sawDone&&open.some(t=>t.id===id))paint(open.filter(t=>t.id!==id));
     void load();
   }
-  function dueText(t){
-    const d=new Date(t.dueMs);
-    const day=d.toLocaleDateString(undefined,{month:'short',day:'numeric'});
-    return t.hasTime?day+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'}):day;
+  function dueFormatter(method,options){
+    let formatter;
+    return (date,valid)=>{
+      if(valid&&formatter!==null){
+        try{
+          formatter??=new Intl.DateTimeFormat(undefined,options);
+          return formatter.format(date);
+        }catch{formatter=null;}
+      }
+      // Date locale methods preserve the existing label for an invalid date.
+      return date[method](undefined,options);
+    };
   }
   function paint(list){
     const oldRows=[...box.querySelectorAll('.tk-todo')];
@@ -634,6 +642,9 @@ q.focus();
       if(inList)heading?.focus({preventScroll:true});
       return;
     }
+    // Resolve the current defaults at most once per label type for this paint.
+    const dueDay=dueFormatter('toLocaleDateString',{month:'short',day:'numeric'});
+    const dueTime=dueFormatter('toLocaleTimeString',{hour:'2-digit',minute:'2-digit'});
     open.forEach(t=>{
       const d=document.createElement('div');
       d.className='tk-todo';d.title=t.notes||t.title;d.dataset.taskId=t.id;
@@ -655,7 +666,9 @@ q.focus();
         tx.appendChild(desc);
       }
       const sm=document.createElement('small');
-      sm.textContent=dueText(t);
+      const due=new Date(t.dueMs), valid=!Number.isNaN(due.getTime());
+      const day=dueDay(due,valid);
+      sm.textContent=t.hasTime?day+' '+dueTime(due,valid):day;
       if(t.dueMs<Date.now())sm.classList.add('overdue');
       tx.appendChild(sm);
       d.append(c,tx);

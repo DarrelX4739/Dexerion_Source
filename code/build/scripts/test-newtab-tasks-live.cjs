@@ -622,3 +622,72 @@ test('New Tab latest failure keeps Retry available despite an older successful r
   await finish(3, []);
   check(4);
 });
+
+
+test('New Tab due labels use only needed formatters and resolve defaults again on each paint', async t => {
+  const dom = new JSDOM(section(html, '<div id="tasks-panel">', '<script src="dexerion://assets/page-theme.js">'),
+    { runScripts: 'outside-only' });
+  const {window:w} = dom;
+  t.after(() => w.close());
+  const date = {month:'short',day:'numeric'}, time = {hour:'2-digit',minute:'2-digit'};
+  const boundary = Date.UTC(2027, 3, 3, 16); // Sydney DST transition.
+  const tasks = [
+    {id:'a',title:'Timed before',dueMs:boundary-60000,hasTime:true,priority:'high'},
+    {id:'b',title:'Timed after',dueMs:boundary+60000,hasTime:true,priority:'medium'},
+    {id:'c',title:'All day',dueMs:boundary,hasTime:false,priority:'low'},
+    {id:'d',title:'Out of range',dueMs:9e15,hasTime:true,priority:'low'},
+    {id:'e',title:'In-range negative',dueMs:-8640000000000000,hasTime:true,priority:'low'},
+  ];
+  let clock = boundary, locale = 'en-AU', timeZone = 'Australia/Sydney';
+  let rows = [], changed, failFormatter;
+  const calls = [];
+  w.Date = class extends Date {
+    static now() { return clock; }
+    toLocaleDateString(_, opts) { return super.toLocaleDateString(locale,{...opts,timeZone}); }
+    toLocaleTimeString(_, opts) { return super.toLocaleTimeString(locale,{...opts,timeZone}); }
+  };
+  w.Intl.DateTimeFormat = class {
+    constructor(passed,opts) {
+      assert.equal(passed, undefined);
+      const kind = opts.month ? 'date' : 'time';
+      calls.push(kind);
+      if (failFormatter === 'constructor' && kind === 'date') throw Error('formatter unavailable');
+      if (failFormatter === 'format' && kind === 'time') return {format() { throw Error('formatter failed'); }};
+      return new Intl.DateTimeFormat(locale,{...opts,timeZone});
+    }
+  };
+  w.dexerion = {
+    on(name,cb) { assert.equal(name,'dex:tasks-changed'); changed=cb; },
+    invoke: async name => { assert.equal(name,'dex:tasks-list'); return rows; },
+  };
+  w.eval(section(html, '(async function tasksNt(){', '/* ================= Dexerion AI'));
+  await new Promise(resolve => setImmediate(resolve));
+  const formatter = w.Intl.DateTimeFormat;
+  async function paint(list) {
+    calls.length=0;
+    rows=list;
+    await changed();
+    const rendered=[...w.document.querySelectorAll('.tk-todo small')];
+    assert.deepEqual(rendered.map(node=>node.textContent), rows.map(task=>{
+      const d=new Date(task.dueMs), day=d.toLocaleDateString(locale,{...date,timeZone});
+      return task.hasTime?day+' '+d.toLocaleTimeString(locale,{...time,timeZone}):day;
+    }));
+    assert.deepEqual(rendered.map(node=>node.classList.contains('overdue')),rows.map(task=>task.dueMs<clock));
+  }
+  assert.equal(calls.length,0);
+  await paint([tasks[3]]);
+  assert.deepEqual(calls,[]);
+  await paint([tasks[2]]);
+  assert.deepEqual(calls,['date']);
+  await paint(tasks);
+  assert.deepEqual(calls,['date','time']);
+  clock+=120000; locale='ar-EG'; timeZone='America/New_York';
+  await paint(tasks);
+  assert.deepEqual(calls,['date','time']);
+  for (const mode of ['constructor','format','unavailable']) {
+    failFormatter=mode;
+    w.Intl.DateTimeFormat=mode==='unavailable'?undefined:formatter;
+    await paint(tasks);
+    assert.deepEqual(calls,mode==='unavailable'?[]:['date','time']);
+  }
+});
