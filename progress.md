@@ -582,3 +582,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-250:** The sidebar repaint change passed 84 offline checks. When Dexi is closed, ordinary chat keeps receiving text without repainting intermediate output; reopening catches up without changing the final reply. Agent and Stop behavior passed in fixtures. Awaiting exact landing; no installed browser or performance measurement.
 
 - **DEXI-DEXERION-251:** Verified the sidebar repaint fix landed exactly as reviewed on E-dev `cc2342f`. Both reviewed files match; the 84 scoped offline checks apply. S-Release and workflows are unchanged. Installed behavior and resource savings remain unverified.
+
+- **DEXI-DEXERION-252:** Recently Closed’s partial restore message passed 124 offline checks. If a tab opens but its history entry can’t be removed, the page explains both outcomes and leaves Remove available without reopening the tab. Awaiting exact landing; installed browser behavior remains untested.
