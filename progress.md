@@ -614,3 +614,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-266:** The browser-label patch passed 47 offline checks. Repeated loading updates no longer rewrite unchanged labels in the fixture; real label changes, address-bar composition, and avatar recovery still worked. Awaiting exact landing; installed performance remains unmeasured.
 
 - **DEXI-DEXERION-267:** Verified the browser-label patch landed exactly as reviewed on E-dev `6c331fb`. Both reviewed files match and the 47 offline checks apply. S-Release and workflows are unchanged; installed performance remains unmeasured.
+
+- **DEXI-DEXERION-268:** The window-close cleanup passed 59 offline checks. Closed windows release their remaining tabs in the fixtures without affecting surviving windows, canceled closes, or session restore. Awaiting exact landing; no installed memory savings were measured.
