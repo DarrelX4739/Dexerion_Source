@@ -576,3 +576,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-247:** Verified the archived Report link fix landed exactly as reviewed on E-dev `25a7630`. Only the two reviewed files changed; the 54 offline checks apply. All workflows and S-Release are unchanged. No installed browser verification.
 
 - **DEXI-DEXERION-248:** The Download location display fix passed 28 offline checks. Returning to Settings refreshes a clean field without overwriting a draft or starting another save. No actual download path or installed behavior was tested.
+
+- **DEXI-DEXERION-249:** Verified the Download location display fix landed exactly as reviewed on E-dev `1bf8ed4`. Only the two reviewed files changed; the 28 offline checks apply. Workflows and S-Release are unchanged. Installed Settings behavior remains untested.
