@@ -590,3 +590,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-254:** The Linux Setup guidance patch passed 15 offline checks. If Setup can’t add a menu shortcut, it no longer tells users to open Dexerion from that menu. The patch is awaiting an exact branch landing. No installer was launched.
 
 - **DEXI-DEXERION-255:** Verified the Linux Setup guidance fix landed exactly as reviewed on E-dev `58ef9d5`. Only the three reviewed files changed; the 15 scoped offline checks apply. S-Release and workflows are unchanged. Packaged installer and updater behavior remain untested.
+
+- **DEXI-DEXERION-256:** The Tab Search and Command Palette patch passed ten offline checks. Search results, keyboard selection, and both drawer entry points matched expected behavior without repeatedly parsing URLs for an unchanged list. Awaiting exact landing; no installed performance gain was measured.
