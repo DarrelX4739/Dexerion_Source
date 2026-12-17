@@ -584,3 +584,7 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-251:** Verified the sidebar repaint fix landed exactly as reviewed on E-dev `cc2342f`. Both reviewed files match; the 84 scoped offline checks apply. S-Release and workflows are unchanged. Installed behavior and resource savings remain unverified.
 
 - **DEXI-DEXERION-252:** Recently Closed’s partial restore message passed 124 offline checks. If a tab opens but its history entry can’t be removed, the page explains both outcomes and leaves Remove available without reopening the tab. Awaiting exact landing; installed browser behavior remains untested.
+
+- **DEXI-DEXERION-253:** Verified the Recently Closed fix landed exactly as reviewed on E-dev `3668c8f`. Only the four reviewed files changed; the 124 scoped offline checks apply. S-Release and workflows are unchanged. Installed behavior remains untested.
+
+- **DEXI-DEXERION-254:** The Linux Setup guidance patch passed 15 offline checks. If Setup can’t add a menu shortcut, it no longer tells users to open Dexerion from that menu. The patch is awaiting an exact branch landing. No installer was launched.
