@@ -1168,3 +1168,58 @@ test('setup theme draft paints chrome without replacing the saved palette or lea
   w.DexShellAppearance.applySnapshot(light);
   assert.equal(saved(),'light');
 });
+
+test('loading packets do not rewrite stable chrome text or disturb a composing address', async t => {
+  const { w, doc, $, state, emit } = await shell(t);
+  state.split = ['one', 'two'];
+  state.tabs[0].title = 'Alpha   Research';
+  emit('dex:state', state);
+  const labels = ['#workspace-name', '#split-side', 'title', '#account-av'].map($);
+  const texts = labels.map(node => node.textContent);
+  assert.match(texts[2], /Alpha   Research/);
+  const observers = labels.map(node => {
+    const observer = new w.MutationObserver(() => {});
+    observer.observe(node, { childList: true });
+    t.after(() => observer.disconnect());
+    return observer;
+  });
+  const address = $('#omnibox');
+  address.focus();
+  address.dispatchEvent(new w.CompositionEvent('compositionstart', { bubbles: true }));
+  address.value = 'draft query';
+  address.dispatchEvent(new w.InputEvent('input', { bubbles: true, isComposing: true }));
+  address.setSelectionRange(2, 6);
+  for (let i = 0; i < 100; i++) {
+    state.tabs[0].loading = i % 2 === 0;
+    emit('dex:state', state);
+    assert.equal(doc.activeElement, address);
+    assert.equal(address.value, 'draft query');
+    assert.deepEqual([address.selectionStart, address.selectionEnd], [2, 6]);
+    assert.equal($('[data-nav=reload]').getAttribute('aria-label'), state.tabs[0].loading ? 'Stop loading' : 'Reload page');
+  }
+  assert.deepEqual(labels.map(node => node.textContent), texts);
+  assert.deepEqual(observers.map(observer => observer.takeRecords().length), [0, 0, 0, 0]);
+});
+
+test('unchanged chrome inputs recover stale live labels and still update after a split switch', async t => {
+  const { w, $, state, emit } = await shell(t);
+  state.split = ['one', 'two'];
+  state.tabs[0].title = 'Alpha   Research';
+  emit('dex:state', state);
+  const labels = ['#workspace-name', '#split-side', 'title', '#account-av'].map($);
+  const texts = labels.map(node => node.textContent);
+  labels.forEach((node, i) => { node.textContent = i === 2 ? texts[i].replace('   ', ' ') : 'stale'; });
+  assert.equal(w.document.title, 'Alpha Research — Dexerion');
+  emit('dex:state', state);
+  assert.deepEqual(labels.map(node => node.textContent), texts);
+  const observers = labels.map(node => {
+    const observer = new w.MutationObserver(() => {});
+    observer.observe(node, { childList: true });
+    t.after(() => observer.disconnect());
+    return observer;
+  });
+  state.active = 'two';
+  emit('dex:state', state);
+  assert.deepEqual(labels.map(node => node.textContent), ['Main', 'Right pane', 'Beta — Dexerion', 'P']);
+  assert.deepEqual(observers.map(observer => observer.takeRecords().length), [0, 1, 1, 0]);
+});

@@ -176,13 +176,17 @@ function render(s, acceptTasks = false) {
   window.DexShellAppearance.applySnapshot(s.ui);
   document.body.classList.add('vertical');
   const activeWorkspace = s.workspaces?.find(w => w.id === s.activeWorkspace);
-  $('#workspace-name').textContent = activeWorkspace?.name || 'Main';
-  $('#workspace-btn').title = 'Workspaces: ' + (activeWorkspace?.name || 'Main');
+  const workspaceName = activeWorkspace?.name || 'Main';
+  const workspaceLabel = $('#workspace-name');
+  if (workspaceLabel.textContent !== workspaceName) workspaceLabel.textContent = workspaceName;
+  $('#workspace-btn').title = 'Workspaces: ' + workspaceName;
   const exitSplit = $('#split-exit');
   exitSplit.hidden = !s.split;
   if (s.split) {
     const side = s.split[0] === s.active ? 'Left' : 'Right';
-    $('#split-side').textContent = side + ' pane';
+    const paneLabel = $('#split-side');
+    const paneText = side + ' pane';
+    if (paneLabel.textContent !== paneText) paneLabel.textContent = paneText;
     exitSplit.title = 'Exit split view';
     exitSplit.setAttribute('aria-label', 'Exit split view (' + side.toLowerCase() + ' pane focused)');
   }
@@ -1171,9 +1175,11 @@ function updateChromeRest(s) {
   const act = s.tabs.find(t => t.id === s.active);
   // Preview windows name their direction in the title bar, so four of them are
   // tellable apart in the taskbar (the active tab still follows the dot).
-  document.title = SKIN
+  const nextTitle = SKIN
     ? 'Dexerion — ' + (SKIN_LABELS[SKIN] || SKIN) + (act ? ' · ' + act.title : '')
     : (act ? act.title + ' — ' : '') + 'Dexerion';
+  // document.title normalizes whitespace; compare the raw text instead.
+  if (document.head.querySelector('title')?.textContent !== nextTitle) document.title = nextTitle;
   renderOmnibox(act);
   // nav buttons
   document.querySelector('[data-nav=back]').disabled = !(act && act.canBack);
@@ -1213,7 +1219,7 @@ function updateChromeRest(s) {
   } else if (av.dataset.src) {
     av.dataset.src = ''; av.textContent = initial;
     av.style.background = `linear-gradient(150deg, ${(s.account && s.account.color) || '#35c4ff'}, var(--paper-ink))`;
-  } else {
+  } else if (av.textContent !== initial) {
     av.textContent = initial;
   }
   if (!s.account || !s.account.avatar) {
