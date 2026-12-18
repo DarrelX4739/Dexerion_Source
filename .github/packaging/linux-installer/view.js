@@ -279,12 +279,21 @@
       case 'ready': {
         queued = true;
         const launch = $('input[name="launch"]');
+        const requestedLaunch = launch.checked && !launch.disabled;
         try {
-          const result = await window.setup.finish(launch.checked);
+          const result = await window.setup.finish(requestedLaunch);
           if (result.error) {
             $('#ready-status').textContent = result.error;
             launch.checked = false;
           }
+        } catch {
+          // A lost Finish response cannot tell us whether the app already started.
+          const notice = requestedLaunch
+            ? 'Setup could not confirm that Dexerion opened. Check for its window before opening it manually.'
+            : 'Setup could not confirm Finish. You can close this window.';
+          $('#ready-status').textContent = [notice, readyWarning].filter(Boolean).join(' ');
+          launch.checked = false;
+          launch.disabled = true;
         } finally { queued = false; }
         return;
       }

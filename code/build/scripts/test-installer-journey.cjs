@@ -15,12 +15,26 @@ async function wizard(t, opts = {}) {
   const dom = new JSDOM(html, { runScripts:'outside-only' });
   t.after(() => dom.window.close());
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+  let lastPrimaryAction;
+  if (opts.finish) {
+    const primary = $('primary');
+    const addPrimaryListener = primary.addEventListener.bind(primary);
+    primary.addEventListener = (type, listener, ...args) => addPrimaryListener(type,
+      type === 'click' ? event => {
+        lastPrimaryAction = listener.call(primary, event);
+        // Keep a lost IPC response observable to this Finish test.
+        lastPrimaryAction.catch(() => {});
+      } : listener, ...args);
+  }
   w.setup = {
     info:async () => ({ preview:false, defaultPath:'/home/fixture/Dexerion', ...opts }),
     target:opts.target ?? (async folder => ({ target:folder.endsWith('/Dexerion') ? folder : folder+'/Dexerion' })),
     browse:opts.browse,
-    install:async dir => { attempts.push(dir); return opts.fail ? {error:'Folder unavailable'} : {}; },
-    finish:async launch => { finishes.push(launch); return {}; },
+    install:async dir => {
+      attempts.push(dir);
+      return opts.fail ? {error:'Folder unavailable'} : { warning:opts.warning };
+    },
+    finish:async launch => { finishes.push(launch); return opts.finish?.(launch) ?? {}; },
     close(){}, minimize(){}, onProgress(){},
   };
   w.eval(script);
@@ -31,7 +45,7 @@ async function wizard(t, opts = {}) {
     input.value = value;
     input.dispatchEvent(new w.Event('input', { bubbles:true }));
   };
-  return { $, d, next, editPath, attempts, finishes };
+  return { $, d, next, editPath, attempts, finishes, lastPrimaryAction:() => lastPrimaryAction };
 }
 
 test('Linux Setup identifies real stages and only starts after the exact path is confirmed', async t => {
@@ -181,6 +195,66 @@ for (const [name, outcome] of [
     assert.equal(w.d.querySelector('.current-folder').textContent,installerPathB);
   });
 }
+
+for (const requestedLaunch of [true, false]) {
+  test('interrupted Finish reports unknown '+(requestedLaunch ? 'launch' : 'completion')+' without another launch', async t => {
+    const pending = deferred();
+    const warning = 'Shortcut creation could not be verified.';
+    let requests = 0;
+    const w = await wizard(t,{ warning, finish:() => ++requests === 1 ? pending.promise : {} });
+    await w.next();
+    await w.next();
+    const launch = w.d.querySelector('input[name=launch]');
+    launch.checked = requestedLaunch;
+    assert.equal(w.$('ready-status').textContent,warning);
+    w.$('primary').click();
+    const first = w.lastPrimaryAction();
+    launch.checked = !requestedLaunch;
+    w.$('primary').click();
+    assert.deepEqual(w.finishes,[requestedLaunch]);
+    pending.reject(new Error('IPC response lost'));
+    await assert.doesNotReject(first);
+    assert.equal(w.$('heading').textContent,'Dexerion is installed');
+    assert.equal(w.$('ready-status').textContent,requestedLaunch
+      ? 'Setup could not confirm that Dexerion opened. Check for its window before opening it manually. '+warning
+      : 'Setup could not confirm Finish. You can close this window. '+warning);
+    assert.equal(launch.checked,false);
+    assert.equal(launch.disabled,true);
+    assert.deepEqual(w.finishes,[requestedLaunch]);
+    // Even a stale checked flag on this disabled control must not send another launch.
+    launch.checked = true;
+    await w.next();
+    assert.deepEqual(w.finishes,[requestedLaunch,false]);
+    assert.deepEqual(w.attempts,[installerPathA]);
+  });
+}
+
+test('Finish accepts checked launch once while pending and does not show an error on success', async t => {
+  const pending = deferred();
+  const w = await wizard(t,{ finish:() => pending.promise });
+  await w.next();
+  await w.next();
+  w.$('primary').click();
+  const first = w.lastPrimaryAction();
+  w.$('primary').click();
+  assert.deepEqual(w.finishes,[true]);
+  pending.resolve({});
+  await first;
+  assert.equal(w.$('ready-status').textContent,'');
+  assert.deepEqual(w.finishes,[true]);
+});
+
+test('an ordinary Finish launch error is shown and leaves manual launch selection available', async t => {
+  const w = await wizard(t,{ finish:() => ({error:'Could not open Dexerion.'}) });
+  await w.next();
+  await w.next();
+  await w.next();
+  const launch = w.d.querySelector('input[name=launch]');
+  assert.equal(w.$('ready-status').textContent,'Could not open Dexerion.');
+  assert.equal(launch.checked,false);
+  assert.equal(launch.disabled,false);
+  assert.deepEqual(w.finishes,[true]);
+});
 
 test('installer review is opt-in and can never enter the live publisher', () => {
   const yml = fs.readFileSync(path.join(repo,'.github/workflows/release.yml'),'utf8');
