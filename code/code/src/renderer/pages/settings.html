@@ -779,7 +779,7 @@ initDownloadRule();
         document.removeEventListener('focusin',moved);
         window.removeEventListener('blur',giveUp);
       }
-      if(!release)return;
+      if(!release){giveUp();return;}
       control.disabled=false;
       if(keepFocus&&document.hasFocus()&&document.activeElement===document.body&&
         control.isConnected&&!control.closest('[hidden]'))control.focus({preventScroll:true});
@@ -797,6 +797,8 @@ initDownloadRule();
   const unavailable='Update status unavailable.';
   const unsupported='Automatic updates aren’t available for this build.';
   let updateOwner=0, observer, installedMessage, pageHidden=false;
+  let activePreference, preferenceSupported=false, preferenceRefreshing=false, preferencePage=0;
+  const canChangePreference=()=>!pageHidden&&!preferenceRefreshing&&preferenceSupported;
   function retireUpdate(){
     observer?.stop();
     return ++updateOwner;
@@ -878,16 +880,29 @@ initDownloadRule();
     watch.resume(id);
   }
   async function initializeUpdates(){
-    const owner=retireUpdate();
+    const owner=retireUpdate(), page=preferencePage;
+    preferenceRefreshing=true;
+    autoUpdate.disabled=true;
     try{
       const [info,local]=await Promise.all([window.dexerion.invoke('dex:update-status'),release]);
+      if(page===preferencePage&&!pageHidden){
+        preferenceSupported=Boolean(info.supported);
+        preferenceRefreshing=false;
+        autoUpdate.disabled=!canChangePreference()||Boolean(activePreference);
+      }
       if(owner!==updateOwner)return;
-      autoUpdate.disabled=checkUpdate.disabled=!info.supported;
+      checkUpdate.disabled=!info.supported;
       installedMessage='Installed: '+(local?.name || 'Dexerion')+' (build '+info.build+')';
       if(!info.supported)updateStatus.textContent=unsupported;
       else if(info.restart?.state==='pending')observeRestart(info.restart.id);
       else updateStatus.textContent=info.busy?busySnapshot:installedMessage;
-    }catch{if(owner===updateOwner)updateStatus.textContent='Update settings are unavailable.';}
+    }catch{
+      if(page===preferencePage&&!pageHidden){
+        preferenceRefreshing=false;
+        autoUpdate.disabled=!canChangePreference()||Boolean(activePreference);
+      }
+      if(owner===updateOwner)updateStatus.textContent='Update settings are unavailable.';
+    }
   }
   // The Check lock belongs to one invocation, independent of status expiry.
   // Retire its focus listeners without unlocking a restored page's control.
@@ -896,17 +911,30 @@ initDownloadRule();
     activeCheck?.(false);
     activeCheck=undefined;
   }
-  window.addEventListener('pagehide',()=>{pageHidden=true;retireCheck();retireUpdate();});
+  window.addEventListener('pagehide',()=>{
+    pageHidden=true;
+    preferencePage++;
+    activePreference?.(false);
+    retireCheck();retireUpdate();
+  });
   window.addEventListener('pageshow',()=>{
     if(pageHidden){pageHidden=false;initializeUpdates();}
   });
   initializeUpdates();
   autoUpdate.onchange=async()=>{
-    const next=autoUpdate.checked;
-    const finish=disableUpdateControl(autoUpdate);
-    try{await window.dexerion.invoke('dex:update-preference',next);toast();}
-    catch(err){autoUpdate.checked=!next;toast(err.message,true);}
-    finally{finish();}
+    if(activePreference||!canChangePreference())return;
+    const next=autoUpdate.checked, page=preferencePage;
+    const finish=activePreference=disableUpdateControl(autoUpdate);
+    try{
+      await window.dexerion.invoke('dex:update-preference',next);
+      if(page===preferencePage)toast();
+    }catch(err){
+      autoUpdate.checked=!next;
+      if(page===preferencePage)toast(err.message,true);
+    }finally{
+      activePreference=undefined;
+      finish(canChangePreference());
+    }
   };
   checkUpdate.onclick=async()=>{
     const owner=++updateOwner;

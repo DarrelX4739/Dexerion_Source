@@ -649,3 +649,113 @@ test('graphics restart skip explains the missed check and leaves manual retry us
   assert.equal(ui.status.textContent, 'You’re up to date.');
   assert.equal(checks, 2);
 });
+
+function focusPreference(ui){
+  ui.auto.focus(); ui.auto.click();
+  assert.equal(ui.auto.disabled,true);
+  ui.document.body.tabIndex=-1; ui.document.body.focus();
+}
+
+for(const seenOnRestore of [installed,{supported:false}]){
+  test('a pending startup preference retains its lock and respects restored support '+seenOnRestore.supported,async t=>{
+    const a=Promise.withResolvers(); let info=installed, writes=0;
+    const ui=await setup(t,{'dex:update-status':()=>info,'dex:update-preference':()=>{writes++;return a.promise;}});
+    focusPreference(ui);
+    assert.equal(ui.auto.checked,false);
+    info=seenOnRestore;
+    await restorePage(ui);
+    // The old private preference IPC is still live; this page must not start a competing write.
+    const onRestore=ui.auto.disabled;
+    if(onRestore)ui.auto.click();
+    assert.equal(writes,1);
+    if(seenOnRestore.supported) a.resolve(false);
+    else a.reject(Error('stale preference failure'));
+    await tick();
+    assert.equal(onRestore,true);
+    assert.equal(ui.auto.disabled,!seenOnRestore.supported);
+    assert.equal(ui.auto.checked,!seenOnRestore.supported);
+    assert.equal(ui.document.activeElement,ui.document.body);
+    assert.notEqual(ui.toast.textContent,'stale preference failure');
+  });
+}
+test('late startup preference result does not unlock before restored support is known',async t=>{
+  const a=Promise.withResolvers(), init=Promise.withResolvers(); let info=installed;
+  const ui=await setup(t,{'dex:update-status':()=>info,'dex:update-preference':()=>a.promise});
+  focusPreference(ui);
+  info=init.promise;
+  await restorePage(ui);
+  a.resolve(false);
+  await tick();
+  assert.equal(ui.auto.disabled,true);
+  init.resolve(installed);
+  await tick();
+  assert.equal(ui.auto.disabled,false);
+  assert.equal(ui.auto.checked,false);
+});
+
+test('manual check ownership cannot strand the restored startup control',async t=>{
+  const init=Promise.withResolvers(), checking=Promise.withResolvers();
+  let info=installed;
+  const ui=await setup(t,{'dex:update-status':()=>info,'dex:update-check':()=>checking.promise,'dex:update-preference':()=>false});
+  info=init.promise;
+  await restorePage(ui);
+  ui.check.click();
+  assert.equal(ui.check.disabled,true);
+  init.resolve(installed);
+  await tick();
+  assert.equal(ui.check.disabled,true);
+  assert.equal(ui.auto.disabled,false);
+  ui.auto.click(); await tick();
+  assert.deepEqual(ui.calls.filter(([ch])=>ch==='dex:update-preference'),[['dex:update-preference',false]]);
+  checking.resolve({state:'current'}); await tick();
+  assert.equal(ui.check.disabled,false);
+});
+
+
+test('idle startup toggle with a previously supported status stays usable after one failed restore',async t=>{
+  let reads=0;
+  const ui=await setup(t,{'dex:update-status':()=>{
+    if(++reads===1)return {supported:true,build:264};
+    throw Error('transient status failure');
+  },'dex:update-check':()=>({state:'current'}),'dex:update-preference':value=>value});
+  assert.equal(ui.auto.disabled,false);
+  assert.equal(ui.auto.checked,true);
+  await restorePage(ui);
+  assert.match(ui.status.textContent,/settings are unavailable/);
+  assert.equal(ui.check.disabled,false);
+  ui.check.click(); await tick();
+  assert.equal(ui.status.textContent,'You’re up to date.');
+  ui.auto.click(); await tick();
+  assert.deepEqual({disabled:ui.auto.disabled,checked:ui.auto.checked,writes:ui.calls.filter(([ch])=>ch==='dex:update-preference')},
+    {disabled:false,checked:false,writes:[['dex:update-preference',false]]});
+});
+
+test('late failed restore cannot override a newer unsupported status',async t=>{
+  const stale=Promise.withResolvers(); let info=installed;
+  const ui=await setup(t,{'dex:update-status':()=>info,'dex:update-preference':()=>false});
+  info=stale.promise;
+  await restorePage(ui);
+  info={supported:false};
+  await restorePage(ui);
+  assert.equal(ui.auto.disabled,true);
+  stale.reject(Error('stale failure')); await tick();
+  assert.equal(ui.auto.disabled,true);
+  ui.auto.click(); await tick();
+  assert.equal(ui.calls.some(([ch])=>ch==='dex:update-preference'),false);
+});
+test('previous supported status must not unlock a live preference after a failed restore',async t=>{
+  const save=Promise.withResolvers(); let hidden=false;
+  const ui=await setup(t,{'dex:update-status':()=>{
+    if(hidden)throw Error('restore failed');
+    return installed;
+  },'dex:update-preference':()=>save.promise});
+  focusPreference(ui);
+  hidden=true;
+  await restorePage(ui);
+  assert.equal(ui.auto.disabled,true);
+  ui.auto.click();
+  assert.equal(ui.calls.filter(([ch])=>ch==='dex:update-preference').length,1);
+  save.resolve(false); await tick();
+  assert.equal(ui.auto.disabled,false);
+  assert.equal(ui.auto.checked,false);
+});
