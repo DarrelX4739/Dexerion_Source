@@ -1,4 +1,4 @@
-name: Dexerion Linux Setup R1 wrapper-only review
+name: Dexerion Linux Setup R1 wrapper review with explicit Electron preparation
 on:
   push:
     branches: [review/linux-setup-r1-3c3edce]
@@ -16,7 +16,7 @@ jobs:
       github.ref == 'refs/heads/review/linux-setup-r1-3c3edce' &&
       github.event_name == 'push' && !github.event.created &&
       !github.event.forced && github.run_attempt == 1 &&
-      github.event.before == '3c3edce537a63d6f38af2156904e7dcb32382aea'
+      github.event.before == '1a56812a8b2d07c8418a7dbdc650ac0644f1f702'
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
@@ -38,10 +38,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$DEX_SOURCE" ]]
-          [[ "$(git show -s --format=%s HEAD)" == 'Review Linux Setup R1 wrapper bytes only' ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == 1a56812a8b2d07c8418a7dbdc650ac0644f1f702 ]]
+          [[ "$(git show -s --format=%s HEAD)" == 'Prepare locked Electron explicitly for Linux wrapper review' ]]
           actual="$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)"
-          expected="$(printf '%s\n' .github/workflows/dexerion-linux-setup-r1-review.yml experiments/linux-setup-r1-check/r1.patch experiments/linux-setup-r1-check/verify.py)"
+          expected='.github/workflows/dexerion-linux-setup-r1-review.yml'
           [[ "$actual" == "$expected" ]]
           echo 'PASS exact review ref, parent, paths and GitHub-hosted Linux x64'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -95,15 +95,26 @@ jobs:
           export ELECTRON_BUILDER_CACHE="$scope/builder-cache"
           mkdir -p "$HOME" "$TMPDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$electron_config_cache"
           unset ELECTRON_OVERRIDE_DIST_PATH ELECTRON_SKIP_BINARY_DOWNLOAD ELECTRON_MIRROR ELECTRON_CUSTOM_DIR ELECTRON_CUSTOM_FILENAME
-          unset ELECTRON_INSTALL_PLATFORM ELECTRON_INSTALL_ARCH electron_use_remote_checksums npm_config_electron_use_remote_checksums
+          unset ELECTRON_INSTALL_PLATFORM ELECTRON_INSTALL_ARCH npm_config_platform npm_config_arch
+          unset electron_use_remote_checksums npm_config_electron_use_remote_checksums force_no_cache
+          unset ELECTRON_CUSTOM_VERSION ELECTRON_GET_USE_PROXY ELECTRON_DOWNLOAD_CACHE_MODE
+          unset ELECTRON_BUILDER_BINARIES_MIRROR ELECTRON_BUILDER_BINARIES_ALLOW_HTTP
+          while IFS= read -r name; do
+            case "${name,,}" in
+              npm_config_electron_*|npm_package_config_electron_*) unset "$name" ;;
+            esac
+          done < <(compgen -e)
           [[ "$(node -p "require('./package-lock.json').packages['node_modules/electron'].version")" == 44.11.6 ]]
           if ! npm ci --include=dev --no-audit --no-fund >"$scope/npm.log" 2>&1; then echo 'HOLD locked dependencies'; exit 1; fi
           [[ "$(node -p "require('./node_modules/electron/package.json').version")" == 44.11.6 ]]
+          # Electron no longer downloads its binary during npm ci.
+          # Run the lock-installed downloader, not the Electron CLI or binary.
+          if ! ELECTRON_INSTALL_PLATFORM=linux ELECTRON_INSTALL_ARCH=x64 node ./node_modules/electron/install.js >"$scope/electron-install.log" 2>&1; then echo 'HOLD locked Electron download/extract'; exit 1; fi
           [[ "$(tr -d '\r\n' < node_modules/electron/dist/version)" =~ ^v?44\.11\.6$ ]]
           mapfile -t electron_zips < <(find "$electron_config_cache" -type f -name 'electron-v44.11.6-linux-x64.zip' -print)
           [[ "${#electron_zips[@]}" == 1 ]]
           dist_sha="$(node -p "require('./node_modules/electron/checksums.json')['electron-v44.11.6-linux-x64.zip']")"
-          [[ "$dist_sha" =~ ^[[:xdigit:]]{64}$ ]]
+          [[ "$dist_sha" == 0852ee34438a1f9590e1cd9641dcd7e81073f480eb540bb1f192838916e5fcde ]]
           printf '%s  %s\n' "$dist_sha" "${electron_zips[0]}" | sha256sum --check --status
           printf 'PASS Electron 44.11.6 download against locked module checksum: %s\n' "$dist_sha"
           # Exact release recipe, without signing, stamp, or uploads.
@@ -123,9 +134,11 @@ jobs:
             desktop: { entry: { StartupWMClass: 'Dexerion' } },
           };
           config.afterPack = path.resolve('../../.github/packaging/after-pack.cjs');
+          config.electronDownload = { ...config.electronDownload, cache: process.env.electron_config_cache };
           fs.writeFileSync('electron-builder.ci.json', JSON.stringify(config, null, 2));
           NODE
           if ! npx --no-install electron-builder --linux AppImage --x64 --config electron-builder.ci.json --publish never >"$scope/build.log" 2>&1; then echo 'HOLD AppImage packaging'; exit 1; fi
+          printf '%s  %s\n' "$dist_sha" "${electron_zips[0]}" | sha256sum --check --status
           git diff --quiet
           printf 'PASS unsigned parent payload build; source %s\n' "$DEX_SOURCE"
       - name: Verify baseline and R1 wrappers as data only
