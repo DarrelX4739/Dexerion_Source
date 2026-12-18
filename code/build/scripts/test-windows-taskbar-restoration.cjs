@@ -46,9 +46,10 @@ function fixture(saved, { maximized = false, platform = 'win32' } = {}) {
   });
   win.webContents.send = (channel, on) => { if (channel === 'dex:html-fullscreen') chrome.push(on); };
   const st = { id: 1, win, tabs: new Map() };
-  const handlers = new Map();
+  const handlers = new Map(), contentInputs = new Map();
   const ctx = vm.createContext({
     windows: new Map([[st.id, st]]), process: { platform },
+    snipInputLocked: () => false, selectSplitPane() {}, closeShellSuggestions() {},
     screen: { getDisplayMatching(bounds) { probe.push({ ...bounds }); return monitor; } },
     clearTabIdentifier() {}, clearCredentialChoice() {}, closeOptionsMenu() {}, layout() {},
     setTimeout(fn, ms) { const id = Symbol(ms); timers.set(id, fn); return id; },
@@ -62,8 +63,38 @@ function fixture(saved, { maximized = false, platform = 'win32' } = {}) {
     section("  ipcMain.handle('dex:browser-command',", "  const libraryPages="),
     ctx,
   );
+  function input(tabId) {
+    if (contentInputs.has(tabId)) return contentInputs.get(tabId);
+    const wc = new EventEmitter();
+    wc.executeJavaScript = (source, gesture) => {
+      assert.equal(source, 'document.exitFullscreen()');
+      assert.equal(gesture, true);
+      actions.push(['document-exit', tabId]);
+      return Promise.resolve();
+    };
+    ctx.inputFixture = { wc, winId: st.id, tabId };
+    vm.runInContext(
+      '{ const { wc, winId, tabId } = inputFixture;\n' +
+      section("    wc.on('before-input-event', (ev, input) => {\n      if (!input) return;", '    watchOptionsMenuKeys(windows.get(winId), wc);') +
+      section('    // Video fullscreen in this tab: the transitions below own the window', "    // Chrome's loading signal") +
+      '\n}', ctx,
+    );
+    contentInputs.set(tabId, wc);
+    return wc;
+  }
   return {
     win, st, actions, probe, chrome, ctx,
+    mediaEnter(tabId = 'video') { input(tabId).emit('enter-html-full-screen'); },
+    mediaLeave(tabId = 'video') { input(tabId).emit('leave-html-full-screen'); },
+    keyEscape(tabId = 'video') { input(tabId).emit('before-input-event', {}, { type: 'keyDown', key: 'Escape' }); },
+    runNextTimer(delay) {
+      const first = timers.entries().next().value;
+      assert.ok(first);
+      const [id, cb] = first;
+      assert.equal(id.description, String(delay));
+      timers.delete(id);
+      cb();
+    },
     workArea(workArea, bounds = primary) { monitor = { bounds, workArea }; },
     pendingTimer() { assert.equal(timers.size, 1); return timers.values().next().value; },
     runTimers() { for (const [id, fn] of timers) { timers.delete(id); fn(); } },
@@ -254,4 +285,54 @@ test('a native fullscreen exit attempt does not retire an outstanding video reco
   f.runTimers();
   assert.equal(f.win.isFullScreen(), false);
   assert.deepEqual(f.actions.slice(before), [['fullscreen', false], ['bounds', taskbar]]);
+});
+
+test('an old Escape cannot leave a fresh HTML fullscreen on the same tab', () => {
+  const f = fixture(primary);
+  f.mediaEnter();
+  f.keyEscape();
+  f.mediaLeave();
+  f.mediaEnter();
+  const before = f.actions.length;
+  f.runNextTimer(350);
+  assert.deepEqual(f.actions.slice(before), []);
+  assert.deepEqual(f.chrome, [true, false, true]);
+  assert.equal(f.st.htmlFullscreen, true);
+  assert.equal(f.win.isFullScreen(), true);
+});
+
+test('a matching Escape still recovers a lost leave event and only one later window retry', () => {
+  const f = fixture(primary);
+  f.mediaEnter();
+  f.keyEscape();
+  f.keyEscape(); // ordinary distinct presses before the same fallback settles
+  f.mediaEnter(); // duplicate report, not a fresh session
+  f.win.rejectNextExit = true;
+  f.runNextTimer(350);
+  assert.deepEqual(f.chrome, [true, false]);
+  assert.equal(f.st.htmlFullscreen, false);
+  assert.equal(f.win.isFullScreen(), true);
+  const before = f.actions.length;
+  f.runNextTimer(350);
+  assert.deepEqual(f.actions.slice(before), []);
+  f.workArea(taskbar);
+  f.runNextTimer(400);
+  assert.deepEqual(f.actions.slice(before), [['fullscreen', false], ['bounds', taskbar]]);
+  assert.equal(f.win.isFullScreen(), false);
+  assert.deepEqual(f.actions.filter(([kind]) => kind === 'document-exit'), [['document-exit', 'video']]);
+});
+
+test('ordinary media leave and a different-tab fullscreen do not consume old Escape', () => {
+  for (const next of [null, 'other']) {
+    const f = fixture(primary);
+    f.mediaEnter();
+    f.keyEscape();
+    f.mediaLeave();
+    if (next) f.mediaEnter(next);
+    const before = f.actions.length;
+    f.runNextTimer(350);
+    assert.deepEqual(f.actions.slice(before), []);
+    assert.equal(f.win.isFullScreen(), Boolean(next));
+    assert.equal(f.st.htmlFullscreenTab, next);
+  }
 });

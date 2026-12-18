@@ -3681,9 +3681,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       if (input.type === 'keyDown' && input.key === 'Escape') {
         const st = windows.get(winId);
         if (st && st.htmlFullscreen && st.htmlFullscreenTab === tabId) {
+          const restore = st.fsRestore;
           setTimeout(() => {
             const cur = windows.get(winId);
             if (!cur || !cur.htmlFullscreen || cur.htmlFullscreenTab !== tabId) return;
+            // The same tab may have started a new fullscreen run since Escape.
+            if (process.platform === 'win32' && cur.fsRestore !== restore) return;
             try { wc.executeJavaScript('document.exitFullscreen()', true).catch(() => {}); } catch {}
             try { exitHtmlFullscreen(winId); } catch {}
           }, 350);
