@@ -1,0 +1,234 @@
+name: E-dev 89b6 Windows PowerShell 5.1 host probe R1
+
+on:
+  push:
+    branches: [review/e-dev-89b6-windows-ps51-probe-r1]
+    paths: [.github/workflows/review-e-dev-89b6-windows-ps51-probe-r1.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-e-dev-89b6-windows-ps51-probe-r1
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/e-dev-89b6-windows-ps51-probe-r1' &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    env:
+      SOURCE_SHA: 89b6b6b68d7d753c65b8321fe36674af38046568
+      SOURCE_TREE: 8838f4e4b6b2a6416e487fb623f1331750b3d642
+      REVIEW_FILE: .github/workflows/review-e-dev-89b6-windows-ps51-probe-r1.yml
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Check out only the admitted review commit
+        id: review
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: ${{ github.sha }}
+          path: review-control
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify one-parent one-file review scope
+        id: scope
+        shell: pwsh
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'review-control')
+          $parents = git rev-list --parents -n 1 HEAD
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$env:GITHUB_SHA $env:SOURCE_SHA") { throw 'Review commit mismatch' }
+          $tree = git rev-parse "$env:SOURCE_SHA^{tree}"
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:SOURCE_TREE) { throw 'Review parent tree mismatch' }
+          $delta = @(git diff --no-renames --name-status HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne ('A' + [char]9 + $env:REVIEW_FILE)) { throw 'Nonreview file changed' }
+      - name: Check out exact public product
+        id: source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: 89b6b6b68d7d753c65b8321fe36674af38046568
+          path: verified-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Select pinned x64 Node without workflow caching
+        id: setup
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Run exact dependency-free PDF-routing fixtures against owned NTFS temp
+        id: suite
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'verified-source')
+          function Confirm-Source {
+            $head = git rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:SOURCE_SHA) { throw 'Product revision mismatch' }
+            $tree = git rev-parse 'HEAD^{tree}'
+            if ($LASTEXITCODE -ne 0 -or $tree -cne $env:SOURCE_TREE) { throw 'Product tree mismatch' }
+            git diff --quiet --exit-code HEAD --
+            if ($LASTEXITCODE -ne 0) { throw 'Unexpected tracked checkout changes' }
+          }
+          Confirm-Source
+          if ($env:SystemDrive -notmatch '^[A-Za-z]:$') { throw 'System drive unavailable' }
+          $disk = @(Get-Volume -DriveLetter ($env:SystemDrive.Substring(0,1)) -ErrorAction Stop)
+          if ($disk.Count -ne 1 -or $disk[0].FileSystem -ne 'NTFS') { throw 'Runner system volume is not verified NTFS' }
+          $env:DEX_FIXTURE_HOME = [Environment]::GetFolderPath('LocalApplicationData')
+          if ([string]::IsNullOrWhiteSpace($env:DEX_FIXTURE_HOME)) { throw 'Runner profile temp parent unavailable' }
+          $directory = Get-Item -LiteralPath $env:DEX_FIXTURE_HOME -Force -ErrorAction Stop
+          if ($directory -isnot [System.IO.DirectoryInfo] -or $directory.Root.FullName -ine ($env:SystemDrive + [char]92)) {
+            throw 'Runner profile temp parent is not on the qualified NTFS system drive'
+          }
+          while ($null -ne $directory) {
+            if (($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+              throw 'Runner profile temp ancestry contains a reparse point'
+            }
+            $directory = $directory.Parent
+          }
+          $env:DEX_FIXTURE_DRIVE = $env:SystemDrive
+          $commands = @(Get-Command -Name 'node.exe' -CommandType Application -TotalCount 1 -ErrorAction Stop)
+          if ($commands.Count -ne 1 -or $commands[0] -isnot [System.Management.Automation.ApplicationInfo]) {
+            throw 'Pinned Node command did not resolve uniquely'
+          }
+          [string]$node = $commands[0].Path
+          if ([string]::IsNullOrWhiteSpace($node) -or -not [IO.Path]::IsPathFullyQualified($node)) {
+            throw 'Pinned Node command is not an absolute executable path'
+          }
+          $program = @'
+          'use strict';
+          const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+          const source=String.raw`$ErrorActionPreference='Stop'
+          function Emit([string]$message) { [Console]::WriteLine($message); [Console]::Out.Flush() }
+          Emit 'ENTERED'
+          if ($PSVersionTable.PSVersion.ToString() -cnotmatch '^5\.1(?:\.[0-9]+)+$') { Emit 'VERSION_OTHER'; exit 31 }
+          Emit 'VERSION_51'
+          Emit 'ASSEMBLY_BEGIN'
+          try { Add-Type -AssemblyName System.Drawing }
+          catch { Emit 'ASSEMBLY_ERROR'; exit 32 }
+          Emit 'ASSEMBLY_OK'
+          try {
+            $r=[Drawing.Rectangle]::new(0,0,1,1)
+            if($r.Width -ne 1) { Emit 'RECTANGLE_ERROR'; exit 33 }
+          }
+          catch { Emit 'RECTANGLE_ERROR'; exit 33 }
+          Emit 'RECTANGLE_OK'
+          exit 0`;
+          
+          const stages=['ENTERED','VERSION_51','ASSEMBLY_BEGIN','ASSEMBLY_OK','RECTANGLE_OK'];
+          const alternates={1:'VERSION_OTHER',3:'ASSEMBLY_ERROR',4:'RECTANGLE_ERROR'};
+          const guarded=(kind)=>({status:'HOLD',phase:'NONE',error:kind,exit:'NOT_RUN',signal:false,stderr:false,
+            stdout:'EMPTY',elapsed:'NOT_RUN'});
+          function shape(stdout){
+            if(typeof stdout!=='string') return {phase:'NONE',shape:'UNEXPECTED'};
+            if(stdout==='') return {phase:'NONE',shape:'EMPTY'};
+            const terminated=stdout.endsWith('\n');
+            const lines=stdout.replace(/\r\n/g,'\n').split('\n');
+            lines.pop();
+            let phase='NONE';
+            for(const [n,line] of lines.entries()){
+              if(line===stages[n]) { phase=line; continue; }
+              if(line===alternates[n] && n===lines.length-1 && terminated)
+                return {phase:line,shape:'FAILURE_MARKER'};
+              return {phase,shape:'UNEXPECTED'};
+            }
+            if(!terminated) return {phase,shape:'UNEXPECTED'};
+            return {phase,shape:phase==='RECTANGLE_OK'?'COMPLETE':'PARTIAL'};
+          }
+          function classify(probe, ms){
+            const parsed=shape(probe.stdout);
+            const error=!probe.error?'NONE':probe.error.code==='ETIMEDOUT'?'TIMEOUT':
+              probe.error.code==='ENOENT'?'MISSING_EXECUTABLE':probe.error.code==='ENOBUFS'?'OUTPUT_LIMIT':
+              probe.error.code==='EACCES'||probe.error.code==='EPERM'?'ACCESS':'OTHER';
+            const exit=probe.status===0?'ZERO':Number.isInteger(probe.status)?'NONZERO':'NO_EXIT';
+            const signal=probe.signal!==null;
+            const stderr=typeof probe.stderr!=='string' || probe.stderr.length!==0;
+            const elapsed=!Number.isFinite(ms)||ms<0?'INVALID':ms>=30000?'AT_OR_OVER_30S':
+              ms>=5000?'5_TO_30S':'UNDER_5S';
+            const ready=error==='NONE'&&exit==='ZERO'&&!signal&&!stderr&&
+              parsed.shape==='COMPLETE'&&elapsed!=='INVALID'&&elapsed!=='AT_OR_OVER_30S';
+            return {status:ready?'READY_DIAGNOSTIC_ONLY':'HOLD',phase:parsed.phase,error,exit,signal,stderr,stdout:parsed.shape,elapsed};
+          }
+          function verifyVolume(tmp, systemRoot){
+            const root=fs.statSync(path.parse(systemRoot).root,{bigint:true});
+            const owned=fs.lstatSync(tmp,{bigint:true});
+            return typeof root.dev==='bigint'&&typeof owned.dev==='bigint'&&root.dev>0n&&owned.dev===root.dev&&
+              root.isDirectory()&&owned.isDirectory()&&!owned.isSymbolicLink();
+          }
+          function run(){
+            if(process.platform!=='win32'||process.arch!=='x64'||process.version!=='v24.24.0')
+              return guarded('HOST_RUNTIME');
+            const drive=process.env.DEX_FIXTURE_DRIVE;
+            const home=fs.realpathSync.native(process.env.DEX_FIXTURE_HOME);
+            const systemRoot=fs.realpathSync.native(process.env.SystemRoot);
+            if(!/^[a-z]:$/i.test(drive||'')||[home,systemRoot].some(p=>path.parse(p).root.slice(0,2).toLowerCase()!==drive.toLowerCase()))
+              return guarded('OWNED_TEMP');
+            const tmp=fs.mkdtempSync(path.join(home,'dx-ps51-'));
+            let result;
+            try{
+              const cwd=fs.realpathSync.native(process.cwd());
+              const resolved=fs.realpathSync.native(tmp);
+              if(resolved!==tmp||resolved.length>100||!verifyVolume(resolved,systemRoot))
+                return guarded('OWNED_TEMP');
+              const ps=path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+              const env={
+                SystemRoot:systemRoot,WINDIR:systemRoot,SystemDrive:drive,OS:'Windows_NT',
+                TEMP:tmp,TMP:tmp,PATH:[path.dirname(process.execPath),path.join(systemRoot,'System32')].join(';'),
+              };
+              const start=process.hrtime.bigint();
+              const probe=cp.spawnSync(ps,['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{
+                cwd,env,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:32768
+              });
+              result=classify(probe,Number(process.hrtime.bigint()-start)/1e6);
+              if(!verifyVolume(resolved,systemRoot)) return guarded('OWNED_TEMP');
+            }finally{
+              try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:2,retryDelay:100});}
+              catch{return guarded('CLEANUP');}
+            }
+            return result;
+          }
+          let result;
+          try{result=run();}
+          catch{result=guarded('HOST_EXCEPTION');}
+          console.log('DEX_WIN_PS51_DETAIL '+JSON.stringify(result));
+          if(result.status!=='READY_DIAGNOSTIC_ONLY') process.exitCode=1;
+          '@
+          $rows = @($program | & $node -)
+          $result = $LASTEXITCODE
+          $pattern = '^DEX_WIN_PS51_DETAIL \{"status":"(?:READY_DIAGNOSTIC_ONLY|HOLD)","phase":"(?:NONE|ENTERED|VERSION_51|VERSION_OTHER|ASSEMBLY_BEGIN|ASSEMBLY_OK|ASSEMBLY_ERROR|RECTANGLE_OK|RECTANGLE_ERROR)","error":"(?:NONE|TIMEOUT|MISSING_EXECUTABLE|OUTPUT_LIMIT|ACCESS|OTHER|HOST_RUNTIME|OWNED_TEMP|CLEANUP|HOST_EXCEPTION)","exit":"(?:ZERO|NONZERO|NO_EXIT|NOT_RUN)","signal":(?:true|false),"stderr":(?:true|false),"stdout":"(?:EMPTY|PARTIAL|COMPLETE|UNEXPECTED|FAILURE_MARKER)","elapsed":"(?:INVALID|NOT_RUN|AT_OR_OVER_30S|5_TO_30S|UNDER_5S)"\}$'
+          if ($rows.Count -ne 1 -or $rows[0] -cnotmatch $pattern) {
+            throw 'PowerShell diagnostic did not produce a recognized receipt'
+          }
+          Write-Output $rows[0]
+          if ($result -ne 0 -or -not $rows[0].StartsWith('DEX_WIN_PS51_DETAIL {"status":"READY_DIAGNOSTIC_ONLY",')) {
+            throw 'PowerShell diagnostic did not qualify'
+          }
+          Confirm-Source
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'accepted=yes'
+      - name: Print terminal host diagnostic receipt
+        if: always()
+        shell: pwsh
+        env:
+          REVIEW: ${{ steps.review.outcome }}
+          SCOPE: ${{ steps.scope.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          SETUP: ${{ steps.setup.outcome }}
+          SUITE: ${{ steps.suite.outcome }}
+          ACCEPTED: ${{ steps.suite.outputs.accepted }}
+        run: |
+          $outcomes = @($env:REVIEW,$env:SCOPE,$env:SOURCE,$env:SETUP,$env:SUITE)
+          if (@($outcomes | Where-Object { $_ -cne 'success' }).Count -ne 0 -or $env:ACCEPTED -cne 'yes') {
+            Write-Output 'DEX_WIN_PS51_PROBE HOLD'
+            exit 1
+          }
+          Write-Output "DEX_WIN_PS51_PROBE READY_DIAGNOSTIC_ONLY sha=$env:SOURCE_SHA"
