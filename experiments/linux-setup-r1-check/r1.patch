@@ -1,0 +1,215 @@
+diff --git a/.github/packaging/linux-installer/view.js b/.github/packaging/linux-installer/view.js
+index 9fd40270e2d5845d37d2439dd5e586bbadc214a4..939f334e915c464a958db4820251ad02e1c4d5a5 100644
+--- a/.github/packaging/linux-installer/view.js
++++ b/.github/packaging/linux-installer/view.js
+@@ -13,6 +13,8 @@
+   };
+   const svg = name => `<svg aria-hidden="true" viewBox="0 0 ${name === 'folder' || name === 'open' ? '14 14' : '12 12'}"><path d="${icon[name]}"/></svg>`;
+   let info, current, destination, folder, queued = false, errorMessage = '', readyWarning = '';
++
++  let installPathRevision = 0;
+ 
+   function element(tag, text) {
+     const item = document.createElement(tag);
+@@ -118,16 +120,15 @@
+         input.autocomplete = 'off';
+         input.spellcheck = false;
+         input.value = destination;
++        input.addEventListener('input', () => { installPathRevision++; });
+         const browse = action('Browse', 'folder', async () => {
+           if (queued) return;
+-          destination = input.value;
+-          const hadFolder = folder;
+-          folder = await runBrowse(destination);
+-          if (!folder.error) show('browse');
+-          else {
+-            $('#path-status').textContent = folder.error;
+-            folder = hadFolder;
+-          }
++          const request = captureInstallPath(input);
++          const next = await runBrowse(request.path);
++          if (!request.isCurrent()) return;
++          destination = request.path;
++          if (!next.error) { folder = next; show('browse'); }
++          else $('#path-status').textContent = next.error;
+         });
+         browse.id = 'browse-button';
+         slot.append(input, browse);
+@@ -214,6 +215,12 @@
+     }
+   }
+ 
++  function captureInstallPath(input) {
++    const path = input.value, revision = installPathRevision;
++    return { path, isCurrent: () => current === 'options' && $('#install-path') === input &&
++      installPathRevision === revision && input.value === path };
++  }
++
+   async function runBrowse(path) {
+     queued = true;
+     document.body.setAttribute('aria-busy', 'true');
+@@ -241,15 +248,17 @@
+         if (info?.updating) { await window.setup.close(); return; }
+         show('options'); return;
+       case 'options': {
+-        const entered = $('#install-path').value;
++        const input = $('#install-path');
++        const request = captureInstallPath(input), entered = request.path;
+         queued = true;
+         document.body.setAttribute('aria-busy', 'true');
+         try {
+           const target = await window.setup.target(entered);
++          if (!request.isCurrent()) return;
+           if (target.error) { $('#path-status').textContent = target.error; return; }
+           destination = target.target;
+           if (destination !== entered) {
+-            $('#install-path').value = destination;
++            input.value = destination;
+             $('#path-status').textContent = 'Dexerion will use the app folder shown above. Select Install again to confirm.';
+             return;
+           }
+@@ -258,6 +267,7 @@
+           if (result.error) { errorMessage = result.error; show('error'); }
+           else { readyWarning = result.warning; show('ready'); }
+         } catch {
++          if (current === 'options' && !request.isCurrent()) return;
+           errorMessage = 'Setup could not complete the installation. Return to Install options and try again.';
+           show('error');
+         } finally {
+diff --git a/code/build/scripts/test-installer-journey.cjs b/code/build/scripts/test-installer-journey.cjs
+index 46e6fb2de15306777ae15d7be5073c9e50450ec0..4162beb11b7c0ea0b5a88caf68b12656c3bad54b 100644
+--- a/code/build/scripts/test-installer-journey.cjs
++++ b/code/build/scripts/test-installer-journey.cjs
+@@ -17,7 +17,8 @@
+   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+   w.setup = {
+     info:async () => ({ preview:false, defaultPath:'/home/fixture/Dexerion', ...opts }),
+-    target:async folder => ({ target:folder.endsWith('/Dexerion') ? folder : folder+'/Dexerion' }),
++    target:opts.target ?? (async folder => ({ target:folder.endsWith('/Dexerion') ? folder : folder+'/Dexerion' })),
++    browse:opts.browse,
+     install:async dir => { attempts.push(dir); return opts.fail ? {error:'Folder unavailable'} : {}; },
+     finish:async launch => { finishes.push(launch); return {}; },
+     close(){}, minimize(){}, onProgress(){},
+@@ -25,7 +26,12 @@
+   w.eval(script);
+   await later();
+   const next = async () => { $('primary').click(); await later(); };
+-  return { $, d, next, attempts, finishes };
++  const editPath = value => {
++    const input = $('install-path');
++    input.value = value;
++    input.dispatchEvent(new w.Event('input', { bubbles:true }));
++  };
++  return { $, d, next, editPath, attempts, finishes };
+ }
+ 
+ test('Linux Setup identifies real stages and only starts after the exact path is confirmed', async t => {
+@@ -74,6 +80,108 @@
+   assert.deepEqual(failed.finishes,[]);
+ });
+ 
++const installerPathA = '/home/fixture/Dexerion';
++const installerPathB = '/home/fixture/alternate/Dexerion';
++function deferred() {
++  let resolve, reject;
++  const promise = new Promise((a,b) => { resolve = a; reject = b; });
++  return { promise, resolve, reject };
++}
++
++for (const [name, outcome] of [
++  ['approved destination', {target:installerPathA}],
++  ['normalized destination', {target:'/home/fixture/old-normalized/Dexerion'}],
++  ['reported error', {error:'Old folder unavailable'}],
++  ['rejected check', new Error('Setup target check interrupted')]
++]) {
++  test('editing the install path retires an old '+name, async t => {
++    const pending = deferred(), checked = [];
++    const w = await wizard(t,{target:folder => {
++      checked.push(folder);
++      return checked.length === 1 ? pending.promise : Promise.resolve({target:folder});
++    }});
++    await w.next();
++    const first = w.next();
++    assert.equal(w.d.body.getAttribute('aria-busy'),'true');
++    w.editPath(installerPathB);
++    if (outcome instanceof Error) pending.reject(outcome);
++    else pending.resolve(outcome);
++    await first;
++    assert.deepEqual(checked,[installerPathA]);
++    assert.deepEqual(w.attempts,[]);
++    assert.equal(w.$('heading').textContent,'Install options');
++    assert.equal(w.$('install-path').value,installerPathB);
++    assert.equal(w.$('path-status').textContent,'');
++    assert.equal(w.d.body.hasAttribute('aria-busy'),false);
++    await w.next();
++    assert.deepEqual(checked,[installerPathA,installerPathB]);
++    assert.deepEqual(w.attempts,[installerPathB]);
++  });
++}
++
++test('retyping the original path requires a fresh Install click', async t => {
++  const pending = deferred(), checked = [];
++  const w = await wizard(t,{target:folder => {
++    checked.push(folder);
++    return checked.length === 1 ? pending.promise : Promise.resolve({target:folder});
++  }});
++  await w.next();
++  const first = w.next();
++  w.editPath(installerPathB);
++  w.editPath(installerPathA);
++  pending.resolve({target:installerPathA});
++  await first;
++  assert.deepEqual(w.attempts,[]);
++  assert.equal(w.$('install-path').value,installerPathA);
++  await w.next();
++  assert.deepEqual(checked,[installerPathA,installerPathA]);
++  assert.deepEqual(w.attempts,[installerPathA]);
++});
++
++test('an unchanged path can still report a validation error and retry', async t => {
++  const w = await wizard(t,{target:async () => ({error:'Folder unavailable'})});
++  await w.next();
++  await w.next();
++  assert.equal(w.$('heading').textContent,'Install options');
++  assert.equal(w.$('path-status').textContent,'Folder unavailable');
++  assert.deepEqual(w.attempts,[]);
++  assert.equal(w.d.body.hasAttribute('aria-busy'),false);
++});
++
++for (const [name, outcome] of [
++  ['folder list',{current:installerPathA,folders:[]}],
++  ['error',{error:'Old folder unavailable'}]
++]) {
++  test('editing the install path retires an old Browse '+name, async t => {
++    const pending = deferred(), browsed = [], checked = [];
++    const w = await wizard(t,{
++      browse:folder => {
++        browsed.push(folder);
++        return browsed.length === 1 ? pending.promise : Promise.resolve({current:folder,folders:[]});
++      },
++      target:async folder => { checked.push(folder); return {target:folder}; }
++    });
++    await w.next();
++    w.$('browse-button').click();
++    w.editPath(installerPathB);
++    await w.next(); // Install cannot start while the browse request is pending.
++    assert.deepEqual(checked,[]);
++    pending.resolve(outcome);
++    await later();
++    assert.deepEqual(browsed,[installerPathA]);
++    assert.deepEqual(w.attempts,[]);
++    assert.equal(w.$('heading').textContent,'Install options');
++    assert.equal(w.$('install-path').value,installerPathB);
++    assert.equal(w.$('path-status').textContent,'');
++    assert.equal(w.d.body.hasAttribute('aria-busy'),false);
++    w.$('browse-button').click();
++    await later();
++    assert.deepEqual(browsed,[installerPathA,installerPathB]);
++    assert.equal(w.$('heading').textContent,'Choose a folder');
++    assert.equal(w.d.querySelector('.current-folder').textContent,installerPathB);
++  });
++}
++
+ test('installer review is opt-in and can never enter the live publisher', () => {
+   const yml = fs.readFileSync(path.join(repo,'.github/workflows/release.yml'),'utf8');
+   const [packagers, publish] = yml.split('\n  publish-update:');
