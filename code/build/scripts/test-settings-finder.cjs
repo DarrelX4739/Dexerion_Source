@@ -352,6 +352,76 @@ test('Settings memory labels refresh with compact reads at mount, every 10 secon
   assert.equal(byId('memsaver').getAttribute('aria-label'),'Memory Saver');
 });
 
+function memoryCapInitializationFixture(t){
+  const w=new JSDOM(html,{url:'https://settings.invalid/settings#performance',runScripts:'outside-only',
+    pretendToBeVisual:true}).window;
+  t.after(()=>w.close());
+  const d=w.document,cap=d.getElementById('memcap'),card=d.getElementById('performance');
+  const initial=Promise.withResolvers(),handled=[],writes=[];
+  let store={searchEngine:'google',theme:'light',accent:'#1f6f6b',memorySaver:true,memoryCapMB:1536};
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  w.scrollTo=()=>{};
+  w.dexerion={on(){},async invoke(channel,patch){
+    if(channel==='dex:settings')return initial.promise;
+    if(channel==='dex:settings-save'){
+      writes.push(structuredClone(patch));
+      store={...store,...patch};
+      return {...store};
+    }
+    if(channel==='dex:memory')return {workingSetMB:1024,processes:4,capMB:store.memoryCapMB,asleep:1,saverOn:true};
+    return ({'dex:download-rule':null,'dex:release-info':null,'dex:update-status':{supported:false},
+      'dex:logins':[],'dex:default-status':{supported:false},'dex:ai-status':{hasKey:false},'dex:ai-memory-list':[]})[channel]??null;
+  }};
+  w.eval(src);
+  for(const script of d.querySelectorAll('script:not([src])')){
+    const result=w.eval(script.textContent);
+    // The Settings document's pre-existing init failure aborts its async
+    // startup. Own that rejection in the fixture rather than hide it globally.
+    if(typeof result?.then==='function')handled.push(result.catch(error=>error.message));
+  }
+  return {cap,card,writes,handled,initial,settle,profile:()=>({...store}),choose(value){
+    if(cap.disabled)return false;
+    cap.value=value;
+    cap.dispatchEvent(new w.Event('input',{bubbles:true}));
+    cap.dispatchEvent(new w.Event('change',{bubbles:true}));
+    return true;
+  }};
+}
+test('visible Memory Cap does not advertise an action before its save handler is ready',async t=>{
+  const f=memoryCapInitializationFixture(t);
+  await f.settle();
+  assert.equal(f.card.hasAttribute('data-settings-inactive'),false);
+  const before={disabled:f.cap.disabled,hasSaveHandler:typeof f.cap.onchange==='function',accepted:f.choose('3072')};
+  assert.deepEqual(f.writes,[]);
+  f.initial.resolve(f.profile());
+  await f.settle();
+  assert.equal(f.cap.disabled,false);
+  assert.equal(typeof f.cap.onchange,'function');
+  assert.equal(f.cap.value,'1536');
+  assert.equal(f.choose('3072'),true);
+  await f.settle();
+  assert.deepEqual(f.writes,[{memoryCapMB:3072}]);
+  assert.equal(f.cap.value,'3072');
+  assert.deepEqual(before,{disabled:true,hasSaveHandler:false,accepted:false});
+});
+test('failed Settings initialization leaves Memory Cap disabled; a fresh load can save it',async t=>{
+  const broken=memoryCapInitializationFixture(t);
+  broken.initial.reject(Error('Fixture Settings unavailable'));
+  assert.deepEqual(await Promise.all(broken.handled),['Fixture Settings unavailable']);
+  assert.equal(broken.cap.disabled,true);
+  assert.equal(broken.choose('3072'),false);
+  assert.deepEqual(broken.writes,[]);
+
+  const reloaded=memoryCapInitializationFixture(t);
+  reloaded.initial.resolve(reloaded.profile());
+  await reloaded.settle();
+  assert.equal(reloaded.cap.disabled,false);
+  assert.equal(reloaded.cap.value,'1536');
+  assert.equal(reloaded.choose('3072'),true);
+  await reloaded.settle();
+  assert.deepEqual(reloaded.writes,[{memoryCapMB:3072}]);
+});
+
 // Search engine selector in concurrent Settings documents.
 const tick=require('node:timers/promises').setImmediate;
 function engineFixture(t){
