@@ -1,0 +1,132 @@
+name: Dexerion exact 0b97f4a Windows synthetic update rehearsal R2
+on:
+  push:
+    branches: [review/windows-signed-fixture-0b97f4a-r2]
+    paths: [.github/workflows/dexerion-windows-signed-fixture-0b97f4a-r2.yml]
+permissions:
+  contents: read
+concurrency:
+  group: review-windows-signed-fixture-0b97f4a-r2
+  cancel-in-progress: false
+jobs:
+  exact-disposable-upgrade:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/windows-signed-fixture-0b97f4a-r2' &&
+      github.event_name == 'push' && github.event.created == false &&
+      github.event.deleted == false && github.event.forced == false && github.run_attempt == '1' &&
+      github.event.before == '0b97f4ac59fee45e274615641ea576c332c63788'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        id: review
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: review-control
+      - name: Admit exact one-parent four-leaf review
+        id: scope
+        working-directory: review-control
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Unexpected host.' }
+          $parents = git rev-list --parents -n 1 HEAD
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$env:GITHUB_SHA 0b97f4ac59fee45e274615641ea576c332c63788") { throw 'Review parent mismatch.' }
+          $tree = git rev-parse 'HEAD^1^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cne '8e77136d902cb4b4962d42f46352688ba56e2e29') { throw 'Review base tree mismatch.' }
+          $actual = @(git diff --no-renames --name-status HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Review delta check failed.' }
+          $expected = @(
+            ('A' + [char]9 + '.github/workflows/dexerion-windows-signed-fixture-0b97f4a-r2.yml'),
+            ('A' + [char]9 + 'experiments/windows-signed-fixture-0b97f4a-r2/exercise.cjs'),
+            ('A' + [char]9 + 'experiments/windows-signed-fixture-0b97f4a-r2/review.ps1'),
+            ('A' + [char]9 + 'experiments/windows-signed-fixture-0b97f4a-r2/archive-guard.cjs')
+          )
+          if ($actual.Count -ne $expected.Count -or @(Compare-Object $expected $actual -CaseSensitive).Count -ne 0) { throw 'Unexpected review delta.' }
+          $pins = @{
+            'experiments/windows-signed-fixture-0b97f4a-r2/exercise.cjs' = 'e4127855fbd3ee2c489e8a43c3edbe04da015e60612e4c245199c56ffde2f5f1'
+            'experiments/windows-signed-fixture-0b97f4a-r2/review.ps1' = '56a4d72b524c703d5a46e30fcb657b9014cfd3e678ee3083d48bd3a3b83fe33a'
+            'experiments/windows-signed-fixture-0b97f4a-r2/archive-guard.cjs' = 'a537d56c9ff03244869d94d68729f5df70f4e7d6d3b8ed50cd6dc9f285b18f28'
+          }
+          foreach ($pathname in $pins.Keys) {
+            $entry = git ls-tree HEAD -- $pathname
+            if ($LASTEXITCODE -ne 0 -or $entry -cnotmatch '^100644 blob [0-9a-f]{40}\t') { throw 'Unexpected driver file mode.' }
+            if ((Get-FileHash -LiteralPath $pathname -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pins[$pathname]) { throw 'Review driver byte mismatch.' }
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        id: source
+        with:
+          ref: '0b97f4ac59fee45e274615641ea576c332c63788'
+          persist-credentials: false
+          path: app
+          fetch-depth: 1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        id: setup
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Test exact current-user native replacement with synthetic transport
+        id: suite
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $root = Join-Path $env:GITHUB_WORKSPACE 'review-control/experiments/windows-signed-fixture-0b97f4a-r2'
+          $driver = Join-Path $root 'exercise.cjs'
+          $reviewer = Join-Path $root 'review.ps1'
+          $archiveGuard = Join-Path $root 'archive-guard.cjs'
+          & node --check $driver *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid fixture controller.' }
+          & node --check $archiveGuard *> $null
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid fixture archive preloader.' }
+          try { [void][scriptblock]::Create((Get-Content -Raw -LiteralPath $reviewer -ErrorAction Stop)) }
+          catch { throw 'Invalid fixture reviewer.' }
+          try {
+            $rows = @(& $reviewer -Exact (Join-Path $env:GITHUB_WORKSPACE 'app') -Driver $driver *>&1)
+            $result = $LASTEXITCODE
+          } catch { throw 'Fixture controller invocation failed.' }
+          $pass = @(
+            '^DEX_WIN_UPDATE_PASS hosted-clean-current-user-session$',
+            '^DEX_ELECTRON_ARCHIVE_ATTESTED_A$',
+            '^DEX_ELECTRON_ARCHIVE_ATTESTED_B$',
+            '^DEX_WIN_UPDATE_PASS exact-A=0b97f4ac59fee45e274615641ea576c332c63788 synthetic-B=[0-9a-f]{40} A-asar=[0-9a-f]{64} B-asar=[0-9a-f]{64} B-setup=[0-9a-f]{64}$',
+            '^DEX_WIN_UPDATE_PASS signed-expiry-wrong-key-and-version-rejections$',
+            '^DEX_WIN_UPDATE_PASS signed-wrong-hash-no-native-handoff$',
+            '^DEX_WIN_UPDATE_PASS signed-accepted-real-native-handoff$',
+            '^DEX_WIN_UPDATE_PASS native-B-replacement-automatic-relaunch-profile$',
+            '^DEX_WIN_UPDATE_PASS owned-uninstall-preserved-profile$',
+            '^DEX_WIN_UPDATE_PASS synthetic-transport-component-only$'
+          )
+          if ($result -ne 0 -or $rows.Count -ne $pass.Count) { throw 'Fixture evidence incomplete.' }
+          for ($i=0;$i -lt $pass.Count;$i++) {
+            if ($rows[$i] -isnot [string] -or $rows[$i] -cnotmatch $pass[$i]) { throw 'Fixture evidence did not match exact sequence.' }
+          }
+          if (-not ($rows[3] -cmatch ' synthetic-B=([0-9a-f]{40}) ') -or $Matches[1] -ceq '0b97f4ac59fee45e274615641ea576c332c63788') { throw 'Fixture version overlay identity mismatch.' }
+          $rows | Write-Output
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'accepted=yes'
+      - name: Write one scoped terminal receipt
+        if: always()
+        env:
+          REVIEW: ${{ steps.review.outcome }}
+          SCOPE: ${{ steps.scope.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          SETUP: ${{ steps.setup.outcome }}
+          SUITE: ${{ steps.suite.outcome }}
+          ACCEPTED: ${{ steps.suite.outputs.accepted }}
+        run: |
+          $results = @($env:REVIEW,$env:SCOPE,$env:SOURCE,$env:SETUP,$env:SUITE)
+          if (@($results | Where-Object { $_ -cne 'success' }).Count -ne 0 -or $env:ACCEPTED -cne 'yes') {
+            Write-Output 'DEX_WIN_UPDATE_COMPONENT_RESULT HOLD'
+            exit 1
+          }
+          Write-Output 'DEX_WIN_UPDATE_COMPONENT_RESULT PASS exact=0b97f4ac59fee45e274615641ea576c332c63788 syntheticOnly=true productUi=false https=false'

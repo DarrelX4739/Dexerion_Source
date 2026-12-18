@@ -1,0 +1,76 @@
+name: Dexerion inert archive review PowerShell scope
+on:
+  push:
+    branches: [review/windows-archive-scope-0b97f4a-r3]
+    paths: [.github/workflows/dexerion-windows-archive-scope-0b97f4a-r3.yml]
+permissions:
+  contents: read
+concurrency:
+  group: review-windows-archive-scope-0b97f4a-r3
+  cancel-in-progress: false
+jobs:
+  verify-inert-scope:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/windows-archive-scope-0b97f4a-r3' &&
+      github.event_name == 'push' && github.event.created == false &&
+      github.event.deleted == false && github.event.forced == false && github.run_attempt == '1' &&
+      github.event.before == '0b97f4ac59fee45e274615641ea576c332c63788'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 5
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Run exact PowerShell only control and issue one receipt
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          function Guard([bool]$Ok) { if (!$Ok) { throw 'Inert scope guard failed.' } }
+          function GitLine([string[]]$Argv) {
+            $out = @(& git @Argv 2>&1)
+            Guard ($LASTEXITCODE -eq 0 -and $out.Count -eq 1 -and $out[0] -is [string])
+            $out[0]
+          }
+          $stage = 'host'
+          try {
+            Guard ($IsWindows -and [Environment]::Is64BitProcess -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
+              $env:RUNNER_OS -ceq 'Windows' -and $env:RUNNER_ARCH -ceq 'X64' -and $PSVersionTable.PSVersion.ToString() -ceq '7.6.11')
+            $stage = 'scope'
+            $base = '0b97f4ac59fee45e274615641ea576c332c63788'
+            Guard ($env:GITHUB_SHA -cmatch '^[0-9a-f]{40}$' -and (GitLine @('rev-list','--parents','-n','1','HEAD')) -ceq "$env:GITHUB_SHA $base")
+            Guard ((GitLine @('rev-parse',($base + '^{tree}'))) -ceq '8e77136d902cb4b4962d42f46352688ba56e2e29')
+            $bundle = 'experiments/windows-archive-scope-0b97f4a-r1'
+            $files = @('.github/workflows/dexerion-windows-archive-scope-0b97f4a-r3.yml',
+              "$bundle/archive-guard.cjs.txt","$bundle/check.ps1","$bundle/component-workflow.yml.txt","$bundle/reviewer.ps1.txt")
+            $actual = @(& git diff-tree --no-commit-id --name-status -r HEAD 2>&1)
+            Guard ($LASTEXITCODE -eq 0 -and $actual.Count -eq $files.Count)
+            foreach ($f in $files) {
+              Guard (@($actual | Where-Object { $_ -is [string] -and $_ -ceq ("A" + [char]9 + $f) }).Count -eq 1)
+              $entry = GitLine @('ls-tree','HEAD','--',$f)
+              Guard ($entry -cmatch ("^100644 blob [0-9a-f]{40}" + [char]9 + [regex]::Escape($f) + '$'))
+              $item = Get-Item -LiteralPath $f
+              Guard (!$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint))
+            }
+            $leaf = Join-Path $bundle 'check.ps1'
+            Guard ((Get-FileHash -LiteralPath $leaf -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '35179e38df220e30dd19ef3d18f236424d2182ef3906caa4d02429123d2f689c')
+            $stage = 'inert-fixture'
+            $receipt = @(& $leaf *>&1)
+            Guard ($receipt.Count -eq 1 -and $receipt[0] -is [string] -and
+              $receipt[0] -ceq 'DEX_WIN_INERT_SCOPE_LOCAL_OK slot=2 verify=10 outer=7')
+          } catch {
+            Write-Output "DEX_WIN_INERT_SCOPE HOLD stage=$stage"
+            exit 1
+          }
+          Write-Output 'DEX_WIN_INERT_SCOPE PASS slot=2 verify=10 outer=7 noProduct=true'
