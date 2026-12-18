@@ -1,0 +1,44 @@
+name: Dexerion Linux Setup host preflight only
+on:
+  push:
+    branches: [review/linux-native-preflight-f50b53a]
+    paths:
+      - '.github/workflows/dexerion-linux-native-preflight-review.yml'
+      - 'experiments/linux-setup-preview/preflight-v2.sh'
+permissions:
+  contents: read
+jobs:
+  host-capability-only:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/linux-native-preflight-f50b53a' &&
+      github.event_name == 'push' && !github.event.created &&
+      !github.event.forced && github.run_attempt == 1 &&
+      github.event.before == 'f50b53abbf6f155320d96d84828f92c09c50144e'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 4
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: review
+      - name: Confirm one-use diagnostic scope
+        working-directory: review
+        run: |
+          set -euo pipefail
+          hold() { printf 'DEX_SETUP_PREFLIGHT_HOLD source-scope\n'; exit 1; }
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || hold
+          [[ "$(git show -s --format=%P HEAD)" == 'f50b53abbf6f155320d96d84828f92c09c50144e' ]] || hold
+          [[ "$(git rev-parse 'HEAD^1^{tree}')" == 'e35d2011d060108f49e93c0eb587c0544eb76085' ]] || hold
+          [[ "$(git show -s --format=%s HEAD)" == 'Qualify Linux Setup isolated host capability only' ]] || hold
+          actual="$(git diff-tree --no-commit-id --name-status -r HEAD | LC_ALL=C sort)" || hold
+          expected="$(printf 'A\t%s\n' .github/workflows/dexerion-linux-native-preflight-review.yml experiments/linux-setup-preview/preflight-v2.sh)" || hold
+          [[ "$actual" == "$expected" ]] || hold
+      - name: Probe capabilities without building or launching Dexerion
+        working-directory: review
+        run: /usr/bin/env -i RUNNER_TEMP="$RUNNER_TEMP" PATH=/usr/bin:/bin LC_ALL=C /usr/bin/bash --noprofile --norc experiments/linux-setup-preview/preflight-v2.sh
