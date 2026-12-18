@@ -1,0 +1,85 @@
+name: Dexerion standard Jammy host capability only
+on:
+  push:
+    branches: [review/linux-host-capability-50f074b-r1]
+    paths: [.github/workflows/dexerion-linux-host-capability-50f074b-r1.yml]
+permissions:
+  contents: read
+concurrency:
+  group: review-linux-host-capability-50f074b-r1
+  cancel-in-progress: false
+jobs:
+  host-capability:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/linux-host-capability-50f074b-r1' &&
+      github.event_name == 'push' && github.event.created == false &&
+      github.event.deleted == false && github.event.forced == false && github.run_attempt == '1' &&
+      github.event.before == '50f074bf8222b29c0a9d8f05fde8ffbc8e6a2446'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Check named stock tools and gate isolated display capability
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          export LC_ALL=C PATH=/usr/bin:/bin
+          hold() { printf 'DEX_LINUX_HOST_CAPABILITY HOLD %s\n' "$1"; exit 1; }
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 &&
+             "$UID" != 0 && "$UID" == "$EUID" ]] || hold unexpected-host
+          readonly base=50f074bf8222b29c0a9d8f05fde8ffbc8e6a2446
+          readonly tree=2f5b5e157b2e55b9e6008a2e14d4b764fcb38bc4
+          readonly workflow=.github/workflows/dexerion-linux-host-capability-50f074b-r1.yml
+          readonly file=experiments/linux-host-capability-50f074b-r1/preflight-v2.sh.txt
+          [[ "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || hold source-scope
+          [[ "$(git rev-list --parents -n 1 HEAD 2>/dev/null)" == "${GITHUB_SHA:-} $base" &&
+             "$(git rev-parse "$base^{tree}" 2>/dev/null)" == "$tree" ]] || hold source-scope
+          names="$(git diff-tree --no-commit-id --name-status -r HEAD 2>/dev/null)" || hold source-scope
+          [[ "$names" == "$(printf 'A\t%s\nA\t%s' "$workflow" "$file")" ]] || hold source-scope
+          for leaf in "$workflow" "$file"; do
+            entry="$(git ls-tree HEAD -- "$leaf" 2>/dev/null)" || hold source-scope
+            [[ "$entry" == '100644 blob '*$'\t'"$leaf" && -f "$leaf" && ! -L "$leaf" ]] || hold source-scope
+          done
+          [[ "$(git rev-parse "HEAD:$file" 2>/dev/null)" == 358d32bb8576d82a970b2b41fd02742910d713bf ]] || hold source-scope
+          digest="$(/usr/bin/sha256sum -- "$file" 2>/dev/null)" || hold exact-probe
+          [[ "${digest%% *}" == 034a6766906aed4fa88206c666a7e3ee1e57f5773a49b134a47ddb71ccfdf356 ]] || hold exact-probe
+          missing=0; ordinal=0
+          for exe in bwrap python3 bash unshare readlink timeout Xvfb xauth xdpyinfo ip awk stat od tr mkdir env sleep; do
+            ordinal=$((ordinal + 1))
+            if [[ -f "/usr/bin/$exe" && -x "/usr/bin/$exe" ]]; then state=ready
+            else state=missing-or-unusable; missing=1
+            fi
+            printf 'DEX_LINUX_HOST_TOOL %02d %s %s\n' "$ordinal" "$exe" "$state"
+          done
+          [[ "$ordinal" == 17 && "$missing" == 0 ]] || hold stock-prerequisite
+          printf 'DEX_LINUX_HOST_TOOLS COMPLETE ready=17\n'
+          result=0
+          receipt="$(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C RUNNER_TEMP="${RUNNER_TEMP:-}" \
+            /usr/bin/timeout --kill-after=3s 52s /usr/bin/bash --noprofile --norc "$file" 2>/dev/null)" || result=$?
+          expected="$(printf '%s\n' 'DEX_SETUP_PREFLIGHT_OK system-tools' 'DEX_SETUP_PREFLIGHT_OK namespace' \
+            'DEX_SETUP_PREFLIGHT_OK private-tmpfs' 'DEX_SETUP_PREFLIGHT_OK capability-drop' 'DEX_SETUP_PREFLIGHT_OK nested-namespace' \
+            'DEX_SETUP_PREFLIGHT_OK xauth-negative' 'DEX_SETUP_PREFLIGHT_OK xauth-positive' 'DEX_SETUP_PREFLIGHT_PASS host-capability-only')"
+          if [[ "$result" == 0 && "$receipt" == "$expected" ]]; then
+            printf 'DEX_LINUX_HOST_CAPABILITY PASS isolated display-and-namespace-only\n'
+            exit 0
+          fi
+          last="${receipt##*$'\n'}"
+          if [[ "$result" == 1 && "$last" == 'DEX_SETUP_PREFLIGHT_HOLD '* ]]; then
+            case "${last#DEX_SETUP_PREFLIGHT_HOLD }" in
+              runner-temp|caller|prerequisite|bwrap-provenance|namespace-identifiers|system-layout|\
+              namespace|private-tmpfs|capability-drop|nested-namespace|xauth-negative|xauth-positive|teardown)
+                hold "${last#DEX_SETUP_PREFLIGHT_HOLD }" ;;
+            esac
+          fi
+          [[ "$result" != 124 && "$result" != 137 ]] || hold timeout
+          hold missing-or-unexpected-receipt
