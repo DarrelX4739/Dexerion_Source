@@ -541,15 +541,21 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return plan;
   }
   function scheduleSweep(delay) {
-    if (power.timer) clearTimeout(power.timer);
+    // Focus/blur can re-evaluate the same cadence faster than its timeout.
+    // Keep the admitted deadline so repeated signals cannot starve a sweep.
+    if (power.timer?.delay === delay) return;
+    if (power.timer) clearTimeout(power.timer.handle);
     if (process.env.DEX_TIMER_DEBUG) {
       console.log('[dex-timer] power sweep in ' + delay + 'ms');
     }
-    power.timer = setTimeout(() => {
+    const pending = { delay };
+    pending.handle = setTimeout(() => {
+      if (power.timer !== pending) return; // superseded by a cadence change
       power.timer = null;
       runPowerSweep().catch(() => {});
     }, delay);
-    if (power.timer.unref) power.timer.unref();
+    power.timer = pending;
+    if (pending.handle.unref) pending.handle.unref();
   }
   async function runPowerSweep() {
     const plan = power.plan || applyPowerPlan('sweep');
