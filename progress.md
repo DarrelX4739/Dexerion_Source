@@ -622,3 +622,5 @@ Append substantive work from your own side only. Each entry uses: `timestamp AED
 - **DEXI-DEXERION-270:** The History title fix passed 34 offline checks. It corrects the original retained visit’s stored title without delaying pending saves or rewriting deleted visits. Awaiting exact landing; installed behavior and live refresh of an already open History page were not verified.
 
 - **DEXI-DEXERION-271:** Verified that the History title fix landed exactly as reviewed on E-dev `3c3edce`. Only the two reviewed files changed, so the 34 offline checks apply. S-Release and workflows are unchanged; installed behavior remains unverified.
+
+- **DEXI-DEXERION-274:** The unmerged Linux Setup folder-validation fix passed 14 offline checks. An edited path requires fresh validation, and a rejected Browse request no longer shows an error for the old path. Real installer behavior was not tested.
