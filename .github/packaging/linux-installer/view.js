@@ -14,6 +14,8 @@
   const svg = name => `<svg aria-hidden="true" viewBox="0 0 ${name === 'folder' || name === 'open' ? '14 14' : '12 12'}"><path d="${icon[name]}"/></svg>`;
   let info, current, destination, folder, queued = false, errorMessage = '', readyWarning = '';
 
+  let installPathRevision = 0;
+
   function element(tag, text) {
     const item = document.createElement(tag);
     if (text != null) item.textContent = text;
@@ -118,16 +120,15 @@
         input.autocomplete = 'off';
         input.spellcheck = false;
         input.value = destination;
+        input.addEventListener('input', () => { installPathRevision++; });
         const browse = action('Browse', 'folder', async () => {
           if (queued) return;
-          destination = input.value;
-          const hadFolder = folder;
-          folder = await runBrowse(destination);
-          if (!folder.error) show('browse');
-          else {
-            $('#path-status').textContent = folder.error;
-            folder = hadFolder;
-          }
+          const request = captureInstallPath(input);
+          const next = await runBrowse(request.path);
+          if (!request.isCurrent()) return;
+          destination = request.path;
+          if (!next.error) { folder = next; show('browse'); }
+          else $('#path-status').textContent = next.error;
         });
         browse.id = 'browse-button';
         slot.append(input, browse);
@@ -214,6 +215,12 @@
     }
   }
 
+  function captureInstallPath(input) {
+    const path = input.value, revision = installPathRevision;
+    return { path, isCurrent: () => current === 'options' && $('#install-path') === input &&
+      installPathRevision === revision && input.value === path };
+  }
+
   async function runBrowse(path) {
     queued = true;
     document.body.setAttribute('aria-busy', 'true');
@@ -241,15 +248,17 @@
         if (info?.updating) { await window.setup.close(); return; }
         show('options'); return;
       case 'options': {
-        const entered = $('#install-path').value;
+        const input = $('#install-path');
+        const request = captureInstallPath(input), entered = request.path;
         queued = true;
         document.body.setAttribute('aria-busy', 'true');
         try {
           const target = await window.setup.target(entered);
+          if (!request.isCurrent()) return;
           if (target.error) { $('#path-status').textContent = target.error; return; }
           destination = target.target;
           if (destination !== entered) {
-            $('#install-path').value = destination;
+            input.value = destination;
             $('#path-status').textContent = 'Dexerion will use the app folder shown above. Select Install again to confirm.';
             return;
           }
@@ -258,6 +267,7 @@
           if (result.error) { errorMessage = result.error; show('error'); }
           else { readyWarning = result.warning; show('ready'); }
         } catch {
+          if (current === 'options' && !request.isCurrent()) return;
           errorMessage = 'Setup could not complete the installation. Return to Install options and try again.';
           show('error');
         } finally {

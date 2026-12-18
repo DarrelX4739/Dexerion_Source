@@ -17,7 +17,8 @@ async function wizard(t, opts = {}) {
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   w.setup = {
     info:async () => ({ preview:false, defaultPath:'/home/fixture/Dexerion', ...opts }),
-    target:async folder => ({ target:folder.endsWith('/Dexerion') ? folder : folder+'/Dexerion' }),
+    target:opts.target ?? (async folder => ({ target:folder.endsWith('/Dexerion') ? folder : folder+'/Dexerion' })),
+    browse:opts.browse,
     install:async dir => { attempts.push(dir); return opts.fail ? {error:'Folder unavailable'} : {}; },
     finish:async launch => { finishes.push(launch); return {}; },
     close(){}, minimize(){}, onProgress(){},
@@ -25,7 +26,12 @@ async function wizard(t, opts = {}) {
   w.eval(script);
   await later();
   const next = async () => { $('primary').click(); await later(); };
-  return { $, d, next, attempts, finishes };
+  const editPath = value => {
+    const input = $('install-path');
+    input.value = value;
+    input.dispatchEvent(new w.Event('input', { bubbles:true }));
+  };
+  return { $, d, next, editPath, attempts, finishes };
 }
 
 test('Linux Setup identifies real stages and only starts after the exact path is confirmed', async t => {
@@ -73,6 +79,108 @@ test('preview and failed setup never present a real completed installation', asy
   assert.equal(failed.$('heading').textContent, 'Install options');
   assert.deepEqual(failed.finishes,[]);
 });
+
+const installerPathA = '/home/fixture/Dexerion';
+const installerPathB = '/home/fixture/alternate/Dexerion';
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((a,b) => { resolve = a; reject = b; });
+  return { promise, resolve, reject };
+}
+
+for (const [name, outcome] of [
+  ['approved destination', {target:installerPathA}],
+  ['normalized destination', {target:'/home/fixture/old-normalized/Dexerion'}],
+  ['reported error', {error:'Old folder unavailable'}],
+  ['rejected check', new Error('Setup target check interrupted')]
+]) {
+  test('editing the install path retires an old '+name, async t => {
+    const pending = deferred(), checked = [];
+    const w = await wizard(t,{target:folder => {
+      checked.push(folder);
+      return checked.length === 1 ? pending.promise : Promise.resolve({target:folder});
+    }});
+    await w.next();
+    const first = w.next();
+    assert.equal(w.d.body.getAttribute('aria-busy'),'true');
+    w.editPath(installerPathB);
+    if (outcome instanceof Error) pending.reject(outcome);
+    else pending.resolve(outcome);
+    await first;
+    assert.deepEqual(checked,[installerPathA]);
+    assert.deepEqual(w.attempts,[]);
+    assert.equal(w.$('heading').textContent,'Install options');
+    assert.equal(w.$('install-path').value,installerPathB);
+    assert.equal(w.$('path-status').textContent,'');
+    assert.equal(w.d.body.hasAttribute('aria-busy'),false);
+    await w.next();
+    assert.deepEqual(checked,[installerPathA,installerPathB]);
+    assert.deepEqual(w.attempts,[installerPathB]);
+  });
+}
+
+test('retyping the original path requires a fresh Install click', async t => {
+  const pending = deferred(), checked = [];
+  const w = await wizard(t,{target:folder => {
+    checked.push(folder);
+    return checked.length === 1 ? pending.promise : Promise.resolve({target:folder});
+  }});
+  await w.next();
+  const first = w.next();
+  w.editPath(installerPathB);
+  w.editPath(installerPathA);
+  pending.resolve({target:installerPathA});
+  await first;
+  assert.deepEqual(w.attempts,[]);
+  assert.equal(w.$('install-path').value,installerPathA);
+  await w.next();
+  assert.deepEqual(checked,[installerPathA,installerPathA]);
+  assert.deepEqual(w.attempts,[installerPathA]);
+});
+
+test('an unchanged path can still report a validation error and retry', async t => {
+  const w = await wizard(t,{target:async () => ({error:'Folder unavailable'})});
+  await w.next();
+  await w.next();
+  assert.equal(w.$('heading').textContent,'Install options');
+  assert.equal(w.$('path-status').textContent,'Folder unavailable');
+  assert.deepEqual(w.attempts,[]);
+  assert.equal(w.d.body.hasAttribute('aria-busy'),false);
+});
+
+for (const [name, outcome] of [
+  ['folder list',{current:installerPathA,folders:[]}],
+  ['error',{error:'Old folder unavailable'}]
+]) {
+  test('editing the install path retires an old Browse '+name, async t => {
+    const pending = deferred(), browsed = [], checked = [];
+    const w = await wizard(t,{
+      browse:folder => {
+        browsed.push(folder);
+        return browsed.length === 1 ? pending.promise : Promise.resolve({current:folder,folders:[]});
+      },
+      target:async folder => { checked.push(folder); return {target:folder}; }
+    });
+    await w.next();
+    w.$('browse-button').click();
+    w.editPath(installerPathB);
+    await w.next(); // Install cannot start while the browse request is pending.
+    assert.deepEqual(checked,[]);
+    pending.resolve(outcome);
+    await later();
+    assert.deepEqual(browsed,[installerPathA]);
+    assert.deepEqual(w.attempts,[]);
+    assert.equal(w.$('heading').textContent,'Install options');
+    assert.equal(w.$('install-path').value,installerPathB);
+    assert.equal(w.$('path-status').textContent,'');
+    assert.equal(w.d.body.hasAttribute('aria-busy'),false);
+    w.$('browse-button').click();
+    await later();
+    assert.deepEqual(browsed,[installerPathA,installerPathB]);
+    assert.equal(w.$('heading').textContent,'Choose a folder');
+    assert.equal(w.d.querySelector('.current-folder').textContent,installerPathB);
+  });
+}
 
 test('installer review is opt-in and can never enter the live publisher', () => {
   const yml = fs.readFileSync(path.join(repo,'.github/workflows/release.yml'),'utf8');
