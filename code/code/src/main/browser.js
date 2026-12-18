@@ -2721,6 +2721,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     try { st.win.webContents.send('dex:html-fullscreen', on); } catch {}
   }
 
+  function retireHtmlFullscreenHeal(st) {
+    clearTimeout(st.fsHealTimer);
+    st.fsHealTimer = null;
+  }
+
   function enterHtmlFullscreen(winId, tabId) {
     const st = windows.get(winId); if (!st || st.win.isDestroyed()) return;
     if (st.htmlFullscreen && st.htmlFullscreenTab === tabId) return;
@@ -2728,6 +2733,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     clearTabIdentifier(st.tabs.get(st.active)?.view?.webContents);
     clearCredentialChoice(st);
     if (!st.htmlFullscreen) {
+      if (process.platform === 'win32') retireHtmlFullscreenHeal(st);
       // One snapshot per fullscreen run: a window that was maximised comes
       // back maximised, a window with normal bounds comes back to them.
       let maximized = false, bounds = null;
@@ -2764,8 +2770,9 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // exactly how this feature used to wedge a window until it was force-
     // closed. Verify shortly after; if the window is somehow still fullscreen,
     // re-assert the exit and the saved geometry, then re-layout.
-    clearTimeout(st.fsHealTimer);
-    st.fsHealTimer = setTimeout(() => {
+    retireHtmlFullscreenHeal(st);
+    const timer = setTimeout(() => {
+      if (st.fsHealTimer !== timer) return;
       st.fsHealTimer = null;
       if (!windows.has(winId) || st.win.isDestroyed()) return;
       try {
@@ -2780,6 +2787,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       } catch {}
       layout(winId);
     }, FS_HEAL_MS);
+    st.fsHealTimer = timer;
   }
 
   // Leave fullscreen and put the window back where the person had it, so the
@@ -5025,7 +5033,12 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (action === 'bookmark-all-tabs') return bookmarkAllTabs(st);
     if (action === 'fullscreen') {
       if (st.htmlFullscreen) exitHtmlFullscreen(st.id);
-      else st.win.setFullScreen(!st.win.isFullScreen());
+      else {
+        const entering = !st.win.isFullScreen();
+        st.win.setFullScreen(entering);
+        // A new native fullscreen must not inherit a previous video's retry.
+        if (entering && process.platform === 'win32') retireHtmlFullscreenHeal(st);
+      }
       return { ok: true };
     }
     const wc = st.tabs.get(st.active)?.view?.webContents;

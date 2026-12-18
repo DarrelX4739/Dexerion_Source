@@ -65,6 +65,7 @@ function fixture(saved, { maximized = false, platform = 'win32' } = {}) {
   return {
     win, st, actions, probe, chrome, ctx,
     workArea(workArea, bounds = primary) { monitor = { bounds, workArea }; },
+    pendingTimer() { assert.equal(timers.size, 1); return timers.values().next().value; },
     runTimers() { for (const [id, fn] of timers) { timers.delete(id); fn(); } },
     command(action) { return handlers.get('dex:browser-command')({}, action); },
     enter() { ctx.enterHtmlFullscreen(st.id, 'video'); },
@@ -188,4 +189,69 @@ test('Linux and macOS fullscreen restores do not inspect or change the saved win
     assert.deepEqual(f.actions.at(-1), ['bounds', primary]);
     assert.deepEqual(f.probe, []);
   }
+});
+
+test('a completed video exit must not undo a subsequent intentional F11 before its heal timer', async () => {
+  const f = fixture(primary);
+  f.enter();
+  f.workArea(taskbar);
+  f.exit();
+  assert.equal(f.win.isFullScreen(), false);
+  await f.command('fullscreen');
+  assert.equal(f.win.isFullScreen(), true);
+  const before = f.actions.length;
+  f.workArea(rect(48, 0, 1232, 800));
+  f.runTimers();
+  assert.deepEqual(f.actions.slice(before), [], 'old video timer uses a new fullscreen owner and old normal geometry');
+  assert.equal(f.win.isFullScreen(), true);
+});
+
+test('a completed video exit must not undo a newly entered tab fullscreen before its heal timer', () => {
+  const f = fixture(primary, { maximized: true });
+  f.enter();
+  f.exit();
+  assert.equal(f.win.isFullScreen(), false);
+  assert.equal(f.win.isMaximized(), true);
+  f.enter();
+  assert.equal(f.st.htmlFullscreen, true);
+  const before = f.actions.length;
+  f.runTimers();
+  assert.deepEqual(f.actions.slice(before), [], 'old fullscreen exit still owns geometry during newer video session');
+  assert.equal(f.win.isFullScreen(), true);
+  assert.equal(f.st.htmlFullscreen, true);
+});
+
+test('a superseded video retry cannot consume a newer real exit recovery', () => {
+  const f = fixture(primary);
+  f.enter();
+  f.exit();
+  const stale = f.pendingTimer();
+  f.enter();
+  f.win.rejectNextExit = true;
+  f.exit();
+  assert.equal(f.win.isFullScreen(), true);
+  const before = f.actions.length;
+  stale();
+  assert.deepEqual(f.actions.slice(before), []);
+  assert.equal(f.win.isFullScreen(), true);
+  f.workArea(taskbar);
+  f.runTimers();
+  assert.equal(f.win.isFullScreen(), false);
+  assert.deepEqual(f.actions.slice(before), [['fullscreen', false], ['bounds', taskbar]]);
+});
+
+test('a native fullscreen exit attempt does not retire an outstanding video recovery', async () => {
+  const f = fixture(primary);
+  f.enter();
+  f.win.rejectNextExit = true;
+  f.exit();
+  assert.equal(f.win.isFullScreen(), true);
+  f.win.rejectNextExit = true;
+  await f.command('fullscreen');
+  assert.equal(f.win.isFullScreen(), true);
+  const before = f.actions.length;
+  f.workArea(taskbar);
+  f.runTimers();
+  assert.equal(f.win.isFullScreen(), false);
+  assert.deepEqual(f.actions.slice(before), [['fullscreen', false], ['bounds', taskbar]]);
 });
