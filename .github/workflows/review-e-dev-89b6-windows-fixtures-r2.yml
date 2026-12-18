@@ -1,0 +1,241 @@
+name: E-dev 89b6 Windows synthetic fixture review R2
+
+on:
+  push:
+    branches: [review/e-dev-89b6-windows-fixtures-r2]
+    paths: [.github/workflows/review-e-dev-89b6-windows-fixtures-r2.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-e-dev-89b6-windows-fixtures-r2
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/e-dev-89b6-windows-fixtures-r2' &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: 89b6b6b68d7d753c65b8321fe36674af38046568
+      SOURCE_TREE: 8838f4e4b6b2a6416e487fb623f1331750b3d642
+      REVIEW_FILE: .github/workflows/review-e-dev-89b6-windows-fixtures-r2.yml
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Check out only the admitted review commit
+        id: review
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: ${{ github.sha }}
+          path: review-control
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify one-parent one-file review scope
+        id: scope
+        shell: pwsh
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'review-control')
+          $parents = git rev-list --parents -n 1 HEAD
+          if ($LASTEXITCODE -ne 0 -or $parents -cne "$env:GITHUB_SHA $env:SOURCE_SHA") { throw 'Review commit mismatch' }
+          $tree = git rev-parse "$env:SOURCE_SHA^{tree}"
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:SOURCE_TREE) { throw 'Review parent tree mismatch' }
+          $delta = @(git diff --no-renames --name-status HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne ('A' + [char]9 + $env:REVIEW_FILE)) { throw 'Nonreview file changed' }
+      - name: Check out exact public product
+        id: source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: 89b6b6b68d7d753c65b8321fe36674af38046568
+          path: verified-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Select pinned x64 Node without workflow caching
+        id: setup
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Run exact dependency-free Windows fixtures against owned NTFS temp
+        id: suite
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'verified-source')
+          $pins = @{
+            'code/build/scripts/test-native-bookmark-restart.cjs' = 'dbd97b26b672e6b78a5be08d89953f1d9b7db17c'
+            'code/build/scripts/test-download-routing.js' = '450090e9284aea4b4a37cbf3751f8fb917880032'
+            'code/build/e2e/native-bookmark-restart.cjs' = 'b0243288c051d428d4fc31f6b1af754e38f87f7b'
+            'code/build/e2e/native-bookmark-assisted.cjs' = 'ce86f9f086cd9ae1ede34b394799be2fc942f30f'
+            'code/code/src/main/download-routing.js' = 'dc8b5c9e8f80c4bf48b92cc614632b15b2fd42d9'
+          }
+          function Confirm-Source {
+            $head = git rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:SOURCE_SHA) { throw 'Product revision mismatch' }
+            $tree = git rev-parse 'HEAD^{tree}'
+            if ($LASTEXITCODE -ne 0 -or $tree -cne $env:SOURCE_TREE) { throw 'Product tree mismatch' }
+            git diff --quiet --exit-code HEAD --
+            if ($LASTEXITCODE -ne 0) { throw 'Unexpected tracked product changes' }
+            foreach ($file in $pins.Keys) {
+              $blob = git hash-object --no-filters -- $file
+              if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$file]) { throw 'Fixture input bytes mismatch' }
+            }
+          }
+          Confirm-Source
+          if ($env:SystemDrive -notmatch '^[A-Za-z]:$') { throw 'System drive unavailable' }
+          $disk = @(Get-Volume -DriveLetter ($env:SystemDrive.Substring(0,1)) -ErrorAction Stop)
+          if ($disk.Count -ne 1 -or $disk[0].FileSystem -ne 'NTFS') { throw 'Runner system volume is not verified NTFS' }
+          $env:DEX_FIXTURE_HOME = [Environment]::GetFolderPath('LocalApplicationData')
+          if ([string]::IsNullOrWhiteSpace($env:DEX_FIXTURE_HOME)) { throw 'Runner profile temp parent unavailable' }
+          $directory = Get-Item -LiteralPath $env:DEX_FIXTURE_HOME -Force -ErrorAction Stop
+          if ($directory -isnot [System.IO.DirectoryInfo] -or $directory.Root.FullName -ine ($env:SystemDrive + [char]92)) {
+            throw 'Runner profile temp parent is not on the qualified NTFS system drive'
+          }
+          while ($null -ne $directory) {
+            if (($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+              throw 'Runner profile temp ancestry contains a reparse point'
+            }
+            $directory = $directory.Parent
+          }
+          $env:DEX_FIXTURE_DRIVE = $env:SystemDrive
+          $node = (Get-Command 'node.exe' -CommandType Application -ErrorAction Stop).Source
+          $program = @'
+          
+          'use strict';
+          const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+          const names = [
+            "post-quit match requires both Library selections plus the nested app-written and isolated data",
+            "matched native observation requires both owned shells and nested content, not only shell readiness",
+            "nested evidence is bounded and missing, ambiguous or offscreen content cannot pass",
+            "PowerShell passive observer distinguishes a visible bookmark button from look-alikes",
+            "assistance is eligible only after an inconclusive passive owned two-window offscreen observation",
+            "assisted proof serializes only explicit status and verified geometry/identity booleans",
+            "PowerShell reveal sequence never scrolls a missing or unsupported target and re-observes the same owned item",
+            "download rules accept one case-insensitive terminal extension and no path or wildcard",
+            "approved download directories must still exist and resolve to the same location",
+            "safe save paths strip path pieces and avoid files, links, and active downloads",
+            "download reservations follow a renamed directory alias without reusing an old record name",
+            "long ASCII download names retain the extension used for folder routing",
+            "long Unicode names and numbered copies fit the byte budget without splitting code points",
+            "Windows long routed PDF publication preserves the file streams and an occupied destination",
+            "Windows long routed PDFs reject publication after the approved directory is replaced"
+          ];
+          function validTap(output) {
+            const text=output.replace(/\r\n/g,'\n');
+            const rows=text.trimEnd().split('\n');
+            if (rows[0]!=='TAP version 13' || rows.filter(s=>s==='TAP version 13').length!==1 ||
+                rows.some(s=>/^\s*(?:not ok |Bail out!)/.test(s))) return false;
+            const end=['1..15','# tests 15','# suites 0','# pass 15','# fail 0','# cancelled 0','# skipped 0','# todo 0'];
+            if (rows.length<end.length+2 || !/^# duration_ms [0-9]+(?:\.[0-9]+)?$/.test(rows.at(-1)) ||
+                !end.every((value,i)=>rows[rows.length-end.length-1+i]===value)) return false;
+            const body=rows.slice(1,-end.length-1);
+            if (body.some(row=>/^1\.\.|^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b/.test(row))) return false;
+            const results=body.filter(row=>/^\s*ok(?:\s|$)/.test(row));
+            const subtests=body.filter(row=>/^\s*# Subtest:/.test(row));
+            if (results.length!==names.length || subtests.length!==names.length) return false;
+            const observed=new Set();
+            for(const [i,row] of results.entries()){
+              const prefix='ok '+(i+1)+' - ';
+              if(!row.startsWith(prefix)) return false;
+              const name=row.slice(prefix.length);
+              if (!names.includes(name) || observed.has(name) || subtests[i]!=='# Subtest: '+name) return false;
+              observed.add(name);
+            }
+            return names.every(name=>observed.has(name));
+          }const verdict=(code)=>{throw new Error(code);};
+          const receipt=[
+            'WINDOWS_X64_NODE','SYSTEM_NTFS_TEMP','POWERSHELL_51_SYSTEM_DRAWING','FIXTURE_TIMEOUT',
+            'FIXTURE_EXIT','FIXTURE_TAP','TEMP_CLEANUP'
+          ];
+          function sameVolume(left,right){
+            return typeof left==='bigint' && typeof right==='bigint' && left>0n && right>0n && left===right;
+          }
+          function qualifyingVolume(identity,root){
+            return sameVolume(identity.dev,root.dev) && identity.isDirectory() && root.isDirectory() && !identity.isSymbolicLink();
+          }
+          function run(){
+            if(process.platform!=='win32' || process.arch!=='x64' || process.version!=='v24.24.0') verdict(receipt[0]);
+            const drive=process.env.DEX_FIXTURE_DRIVE;
+            const home=fs.realpathSync.native(process.env.DEX_FIXTURE_HOME);
+            const systemRoot=fs.realpathSync.native(process.env.SystemRoot);
+            if (!/^[a-z]:$/i.test(drive||'') || [home,systemRoot].some(p=>path.parse(p).root.slice(0,2).toLowerCase()!==drive.toLowerCase()))
+              verdict(receipt[1]);
+            const tmp=fs.mkdtempSync(path.join(home,'dx-wf-'));
+            let captured;
+            try{
+              const cwd=fs.realpathSync.native(process.cwd());
+              const resolvedTmp=fs.realpathSync.native(tmp);
+              const checkVolume=()=>{
+                const volume=fs.statSync(path.parse(systemRoot).root,{bigint:true});
+                const directory=fs.lstatSync(resolvedTmp,{bigint:true});
+                if(!qualifyingVolume(directory,volume)) verdict(receipt[1]);
+              };
+              if(resolvedTmp!==tmp || resolvedTmp.length>100) verdict(receipt[1]);
+              checkVolume();
+              const ps=path.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+              const env={
+                SystemRoot:systemRoot,WINDIR:systemRoot,SystemDrive:drive,OS:'Windows_NT',
+                TEMP:tmp,TMP:tmp,PATH:[path.dirname(process.execPath),path.join(systemRoot,'System32')].join(';'),
+              };
+              const arguments_=['-NoLogo','-NoProfile','-NonInteractive','-Command',
+                "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing; $r=[Drawing.Rectangle]::new(0,0,1,1); if($r.Width -ne 1){exit 1}; [Console]::Write($PSVersionTable.PSVersion.ToString())"];
+              const probe=cp.spawnSync(ps,arguments_,{cwd,env,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:32768});
+              if(probe.error || probe.status!==0 || !/^5\.1(?:\.[0-9]+)+$/.test(probe.stdout)||probe.stderr!=='') verdict(receipt[2]);
+              const child=cp.spawnSync(process.execPath,[
+                '--test','--test-reporter=tap','scripts/test-native-bookmark-restart.cjs','scripts/test-download-routing.js'
+              ],{cwd:path.join(cwd,'code','build'),env,encoding:'utf8',windowsHide:true,timeout:120000,maxBuffer:1024*1024});
+              if(child.error?.code==='ETIMEDOUT') verdict(receipt[3]);
+              if(child.error || child.status!==0 || child.signal || child.stderr!=='') verdict(receipt[4]);
+              if(!validTap(child.stdout)) verdict(receipt[5]);
+              checkVolume();
+              captured=[names[3],names[6],names[13],names[14]];
+            }finally{
+              try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:2,retryDelay:100});}
+              catch{verdict(receipt[6]);}
+            }
+            return captured;
+          }
+          try{
+            for(const name of run()) console.log('DEX_WIN_FIXTURES_CASE PASS '+name);
+            console.log('DEX_WIN_FIXTURES_BODY PASS total=15 pass=15 fail=0 skipped=0');
+          }catch(error){
+            const code=receipt.includes(error?.message)?error.message:'HOST_OR_FIXTURE_EXCEPTION';
+            console.log('DEX_WIN_FIXTURES_BODY HOLD '+code);
+            process.exitCode=1;
+          }
+          '@
+          $rows = @($program | & $node -)
+          $result = $LASTEXITCODE
+          foreach ($row in $rows) { Write-Output $row }
+          if ($result -ne 0 -or $rows.Count -ne 5 -or $rows[4] -cne 'DEX_WIN_FIXTURES_BODY PASS total=15 pass=15 fail=0 skipped=0') {
+            throw 'Fixture result incomplete or not passing'
+          }
+          Confirm-Source
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value 'accepted=yes'
+      - name: Print one terminal Windows fixture receipt
+        if: always()
+        shell: pwsh
+        env:
+          REVIEW: ${{ steps.review.outcome }}
+          SCOPE: ${{ steps.scope.outcome }}
+          SOURCE: ${{ steps.source.outcome }}
+          SETUP: ${{ steps.setup.outcome }}
+          SUITE: ${{ steps.suite.outcome }}
+          ACCEPTED: ${{ steps.suite.outputs.accepted }}
+        run: |
+          $outcomes = @($env:REVIEW,$env:SCOPE,$env:SOURCE,$env:SETUP,$env:SUITE)
+          if (@($outcomes | Where-Object { $_ -cne 'success' }).Count -ne 0 -or $env:ACCEPTED -cne 'yes') {
+            Write-Output 'DEX_WIN_FIXTURES HOLD no eligible complete fixture receipt'
+            exit 1
+          }
+          Write-Output "DEX_WIN_FIXTURES PASS sha=$env:SOURCE_SHA total=15 pass=15 fail=0 skipped=0"
