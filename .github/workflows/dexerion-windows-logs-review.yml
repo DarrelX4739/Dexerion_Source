@@ -1,0 +1,78 @@
+name: Dexerion Windows logs-only review 3c3edce
+on:
+  push:
+    branches: [review/windows-logs-3c3edce]
+    paths: ['.github/workflows/dexerion-windows-logs-review.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/windows-logs-3c3edce' &&
+      github.event_name == 'push' && !github.event.created &&
+      !github.event.forced && github.run_attempt == 1 &&
+      github.event.before == '3c3edce537a63d6f38af2156904e7dcb32382aea'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      DEX_REVIEW_SOURCE: '3c3edce537a63d6f38af2156904e7dcb32382aea'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: review
+      - name: Verify the review commit and standard Windows runner
+        working-directory: review
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Unexpected host.' }
+          $parent = git show -s --format=%P HEAD
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          $message = git show -s --format=%s HEAD
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or $parent -cne $env:DEX_REVIEW_SOURCE -or $changed.Count -ne 1 -or $changed[0] -cne '.github/workflows/dexerion-windows-logs-review.yml' -or $message -cne 'Test exact Dexerion Windows build [dexerion-windows-logs-review]') { throw 'Unexpected review commit.' }
+          Write-Output "GitHub-hosted Windows x64 image: $env:ImageOS $env:ImageVersion"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '3c3edce537a63d6f38af2156904e7dcb32382aea'
+          persist-credentials: false
+          path: app
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Verify source and install locked build dependencies
+        working-directory: app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -cne $env:DEX_REVIEW_SOURCE) { throw 'Unexpected product revision.' }
+          if ((git rev-parse HEAD:code/build/package-lock.json) -cne '3f130b1ee21f828ec8dcc33bc22d7527b69b5e27' -or (git rev-parse HEAD:code/build/installer/branded/ci-build.ps1) -cne 'd5ba23e0e8dbd7e41bdeda8128cb0adf73906582' -or (git rev-parse HEAD:.github/updates/windows-update-smoke.ps1) -cne 'e8089848a287c5d3acd68674050300db4ae11154') { throw 'Unexpected test inputs.' }
+          $env:npm_config_cache = Join-Path $env:RUNNER_TEMP 'dex-review-npm'
+          Push-Location code/build
+          try {
+            npm ci --include=dev --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw 'Locked dependencies failed.' }
+          } finally { Pop-Location }
+      - name: Build unsigned Setup and run disposable Windows smoke
+        working-directory: app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP ('dexerion-review-' + $env:GITHUB_RUN_ID)
+          & ./code/build/installer/branded/ci-build.ps1 -SourceDirectory (Get-Location).Path -SourceCommit $env:DEX_REVIEW_SOURCE -ToolingCommit $env:DEX_REVIEW_SOURCE -OutputDirectory $out
+          if (-not $?) { throw 'Unsigned Setup build failed.' }
+          $setup = Join-Path $out 'Dexerion-Setup-Branded.exe'
+          $provenance = Get-Content -Raw (Join-Path $out 'build-provenance.json') | ConvertFrom-Json
+          if ($provenance.appAsarSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Missing ASAR provenance.' }
+          & ./.github/updates/windows-update-smoke.ps1 -Setup $setup -ExpectedAsar $provenance.appAsarSha256
+          if (-not $?) { throw 'Silent Windows smoke failed.' }
+          Write-Output "Source: $env:DEX_REVIEW_SOURCE"
+          Write-Output "Setup SHA-256: $((Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash)"
+          Write-Output "ASAR SHA-256: $($provenance.appAsarSha256)"
+          Write-Output 'Smoke verified silent setup and same-build replacement/relaunch only.'
