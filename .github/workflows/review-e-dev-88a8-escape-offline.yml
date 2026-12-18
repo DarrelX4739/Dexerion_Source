@@ -1,0 +1,220 @@
+name: E-dev 88a8 exact Escape ownership offline integration
+
+on:
+  push:
+    branches: [review/e-dev-88a8-escape-offline]
+    paths: [.github/workflows/review-e-dev-88a8-escape-offline.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-e-dev-88a8-escape-offline
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/e-dev-88a8-escape-offline' &&
+      github.event.deleted == false &&
+      github.event.forced == false && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 88a8d7bb1b87486a9904d87d1a423d15037de4be
+      SOURCE_TREE: a7bb529e1609489e9d6e531ae269361ab2be4e60
+      REVIEW_FILE: .github/workflows/review-e-dev-88a8-escape-offline.yml
+    steps:
+      - name: Check out the single admitted review commit
+        id: review
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: ${{ github.sha }}
+          path: review-control
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the review commit scope
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/review-control"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$SOURCE_SHA"
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$SOURCE_TREE"
+          if git rev-parse --verify -q 'HEAD^2' >/dev/null; then exit 1; fi
+          test "$(git diff --no-renames --name-status HEAD^ HEAD)" = "$(printf 'A\t%s' "$REVIEW_FILE")"
+      - name: Check out the exact public tested product tree
+        id: source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: 88a8d7bb1b87486a9904d87d1a423d15037de4be
+          path: verified-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Select pinned Node without workflow caching
+        id: setup
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify exact inputs, install locked packages, and run default offline suite
+        id: suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$GITHUB_WORKSPACE/verified-source"
+          verify_source() (
+            cd "$src"
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+            git diff --exit-code HEAD -- >/dev/null
+            sha256sum --quiet --check --strict <<'SHA256'
+          6323cf8a8dde45c8e3f704cc7be77220682524e9e5b4aba579026953cd5c3089  code/build/package.json
+          06bdf4ae7061f4136e1431863bbabe3aec616e8e96c69fbc70e3a1b5dc24e315  code/build/package-lock.json
+          3afbd5eb6db84aa6039e1b6036c368342f19300c4377a4f7e661a2e9edf0d440  code/build/scripts/test-s1-unit.cjs
+          79d61396c82f60fbee97be478375200ad93bde4fe35a6775a79dc50316c250a0  code/build/scripts/verify-all.js
+          016d825457b40da6db57fc7596cbd7f599ba8f2f3e5dd47caded09c7224fe46e  code/build/scripts/vendor-preload.cjs
+          77b22e9182c6aa0055e72b581b0fa8432124de06d021aac603cccfece9323eff  code/code/src/main/browser.js
+          167ec6735a4ae030a13bb574df1f14d98b4de1d0fc81f401a22f84d4ad004666  code/build/scripts/test-windows-taskbar-restoration.cjs
+          SHA256
+          )
+          verify_source
+          echo 'stage=exact_source_read'
+          test "$(node --version)" = v24.24.0
+          test "$(npm --version)" = 11.21.3
+          test "$(node -p 'process.platform+":"+process.arch')" = linux:x64
+          sandbox="$(mktemp -d "$RUNNER_TEMP/dex-int-88a8.XXXXXXXX")"
+          trap 'rm -rf -- "$sandbox"' EXIT
+          mkdir -p "$sandbox/home" "$sandbox/tmp" "$sandbox/cache"
+          : > "$sandbox/user.npmrc"
+          : > "$sandbox/global.npmrc"
+          clean_env=(
+            env -i "PATH=$PATH" "HOME=$sandbox/home" "TMPDIR=$sandbox/tmp"
+            'TZ=UTC' 'LANG=C.UTF-8' 'LC_ALL=C.UTF-8'
+            'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1' 'ELECTRON_SKIP_BINARY_DOWNLOAD=1'
+            "npm_config_userconfig=$sandbox/user.npmrc"
+            "npm_config_globalconfig=$sandbox/global.npmrc"
+            "npm_config_cache=$sandbox/cache"
+            'npm_config_registry=https://registry.npmjs.org/'
+          )
+          cd "$src/code/build"
+          "${clean_env[@]}" node <<'LOCKCHECK'
+          const lock=require('./package-lock.json'), pkg=require('./package.json');
+          const entries=Object.entries(lock.packages);
+          if(lock.lockfileVersion!==3 || entries.length!==606 ||
+              entries.some(([key,e])=>e.link || (key && (!e.resolved ||
+                new URL(e.resolved).origin!=='https://registry.npmjs.org' || !e.integrity))))
+            throw Error('Approved lock structure mismatch.');
+          if(pkg.scripts.test!=='node scripts/test-s1-unit.cjs' || pkg.scripts.pretest || pkg.scripts.posttest)
+            throw Error('Approved default test entry mismatch.');
+          LOCKCHECK
+          echo 'stage=locked_dependency_install'
+          "${clean_env[@]}" npm ci --include=dev --include=optional --ignore-scripts --no-audit --no-fund
+          verify_source
+          echo 'stage=default_offline_suite'
+          set +e
+          "${clean_env[@]}" npm --offline --ignore-scripts test | tee "$sandbox/suite.spec"
+          stage_status=("${PIPESTATUS[@]}")
+          set -e
+          verify_source
+          test "${stage_status[0]}" = 0
+          test "${stage_status[1]}" = 0
+          counts="$(node - "$sandbox/suite.spec" <<'SPECCHECK'
+          const fs = require('node:fs');
+          const [, , log] = process.argv;
+          const requireRecord = ok => {
+            if (!ok) throw Error('Offline spec acceptance failed.');
+          };
+          const stat = fs.statSync(log);
+          requireRecord(stat.isFile() && stat.size > 0 && stat.size <= 16 * 1024 * 1024);
+          const lines = fs.readFileSync(log, 'utf8').trimEnd().split(/\r?\n/);
+          const only = re => {
+            const found = lines.flatMap((line, i) => {
+              const m = re.exec(line);
+              return m ? [{ i, m }] : [];
+            });
+            requireRecord(found.length === 1);
+            return found[0];
+          };
+          const verify = only(/^verify-all: [1-9]\d* files parsed and [1-9]\d* inline renderer scripts checked; .+ contracts OK$/);
+          const labels = ['tests','suites','pass','fail','cancelled','skipped','todo'];
+          const first = only(/^ℹ tests (0|[1-9]\d*)$/);
+          const metrics = Object.fromEntries(labels.map((name, i) => {
+            const entry = only(new RegExp('^ℹ '+name+' (0|[1-9]\\d*)$'));
+            const num = Number(entry.m[1]);
+            requireRecord(entry.i === first.i + i && Number.isSafeInteger(num));
+            return [name, num];
+          }));
+          const duration = only(/^ℹ duration_ms \d+(?:\.\d+)?(?:e[+-]?\d+)?$/i);
+          requireRecord(verify.i < first.i && duration.i === first.i + labels.length &&
+            duration.i === lines.length - 1);
+          const { tests, suites, pass, fail, cancelled, skipped, todo } = metrics;
+          requireRecord(tests === 1974 && fail === 0 && cancelled === 0 &&
+            skipped === 4 && todo === 0 && pass === tests - skipped);
+          const expected = new Set([
+            'PowerShell passive observer distinguishes a visible bookmark button from look-alikes',
+            'PowerShell reveal sequence never scrolls a missing or unsupported target and re-observes the same owned item',
+            'Windows long routed PDF publication preserves the file streams and an occupied destination',
+            'Windows long routed PDFs reject publication after the approved directory is replaced'
+          ]);
+          const actual = new Set();
+          const scheduler = new Set(["same 60s focus/blur cadence still sweeps and sleeps only safe old workspace views","changed battery/lock cadence re-arms from transition; stale callbacks do not own it","a same-cadence event during a normal sweep does not add a second in-flight sweep","activation and same-URL navigation invalidate a pending safe-to-discard reply","without repeated events, quiet-window sweeps keep the same idle timing and protections","a completed video exit must not undo a subsequent intentional F11 before its heal timer","a completed video exit must not undo a newly entered tab fullscreen before its heal timer","a superseded video retry cannot consume a newer real exit recovery","a native fullscreen exit attempt does not retire an outstanding video recovery","an old Escape cannot leave a fresh HTML fullscreen on the same tab","a matching Escape still recovers a lost leave event and only one later window retry","ordinary media leave and a different-tab fullscreen do not consume old Escape"]);
+          const seenScheduler = new Set();
+          let counts = 0, topRows = 0;
+          for (const [i, line] of lines.slice(0, first.i).entries()) {
+            requireRecord(!/^\s*(?:✖|TAP version\b|Bail out!)/u.test(line));
+            if (!/^[ ]*[✔﹣] /u.test(line)) continue;
+            requireRecord(i > verify.i);
+            const m = /^([ ]*)([✔﹣]) (.+) \((\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)ms\)(?: # (.*))?$/u.exec(line);
+            requireRecord(m && m[1].length % 2 === 0 && Number.isFinite(Number(m[4])));
+            counts++;
+            if (!m[1]) topRows++;
+            if (m[2] === '﹣') {
+              requireRecord(m[5] === 'SKIP' && expected.has(m[3]) && !actual.has(m[3]));
+              actual.add(m[3]);
+            } else {
+              requireRecord(m[5] === undefined);
+              if (scheduler.has(m[3])) {
+                requireRecord(!seenScheduler.has(m[3]));
+                seenScheduler.add(m[3]);
+              }
+            }
+          }
+          requireRecord(counts === tests + suites && topRows > 0 && actual.size === expected.size && seenScheduler.size === scheduler.size);
+          console.log([tests, suites, pass, skipped, topRows].join(' '));
+          SPECCHECK
+          )"
+          read -r tests suites passed skipped top <<EOF
+          $counts
+          EOF
+          printf '%s\n' "tests=$tests" "suites=$suites" "passed=$passed" "skipped=$skipped" "top=$top" "accepted=yes" >> "$GITHUB_OUTPUT"
+      - name: Emit one terminal review receipt
+        if: always()
+        shell: bash
+        env:
+          REVIEW_RESULT: ${{ steps.review.outcome }}
+          SCOPE_RESULT: ${{ steps.scope.outcome }}
+          SOURCE_RESULT: ${{ steps.source.outcome }}
+          SETUP_RESULT: ${{ steps.setup.outcome }}
+          SUITE_RESULT: ${{ steps.suite.outcome }}
+          ACCEPTED: ${{ steps.suite.outputs.accepted }}
+          TESTS: ${{ steps.suite.outputs.tests }}
+          SUITES: ${{ steps.suite.outputs.suites }}
+          PASSED: ${{ steps.suite.outputs.passed }}
+          SKIPPED: ${{ steps.suite.outputs.skipped }}
+          TOP: ${{ steps.suite.outputs.top }}
+        run: |
+          set -euo pipefail
+          status=HOLD
+          if [[ "$REVIEW_RESULT:$SCOPE_RESULT:$SOURCE_RESULT:$SETUP_RESULT:$SUITE_RESULT:$ACCEPTED" == success:success:success:success:success:yes ]]; then
+            status=PASS
+            printf 'DEX_INT_REVIEW %s source=%s tree=%s review=%s tests=%s suites=%s passed=%s skipped=%s top=%s\n' "$status" "$SOURCE_SHA" "$SOURCE_TREE" "$GITHUB_SHA" "$TESTS" "$SUITES" "$PASSED" "$SKIPPED" "$TOP"
+          else
+            printf 'DEX_INT_REVIEW %s source=%s tree=%s review=%s\n' "$status" "$SOURCE_SHA" "$SOURCE_TREE" "$GITHUB_SHA"
+          fi
+          test "$status" = PASS
