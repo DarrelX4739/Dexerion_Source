@@ -1,4 +1,4 @@
-name: Dexerion Windows interactive host preflight
+name: Dexerion Windows interactive host diagnostic
 on:
   push:
     branches: [review/windows-logs-3c3edce]
@@ -12,7 +12,7 @@ jobs:
       github.event.repository.private == false &&
       github.event_name == 'push' && github.ref == 'refs/heads/review/windows-logs-3c3edce' &&
       !github.event.created && !github.event.forced && github.run_attempt == 1 &&
-      github.event.before == '160fc5c129599320c413edd44a8a17ab329ac2ac'
+      github.event.before == '345a80cfa2aa8e7e9347443dd1d04c77ea67137b'
     runs-on: windows-2025
     timeout-minutes: 2
     steps:
@@ -26,7 +26,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $allowed = @('.github/workflows/dexerion-windows-host-preflight-review.yml','.github/qa/windows-interactive-host-preflight.ps1')
           $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
-          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git show -s --format=%P HEAD) -cne '160fc5c129599320c413edd44a8a17ab329ac2ac' -or $changed.Count -ne 2 -or @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: review scope.' }
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git show -s --format=%P HEAD) -cne '345a80cfa2aa8e7e9347443dd1d04c77ea67137b' -or $changed.Count -ne 2 -or @($changed | Where-Object { $allowed -cnotcontains $_ }).Count -ne 0) { throw 'HOLD: review scope.' }
           $script = Join-Path $env:GITHUB_WORKSPACE '.github/qa/windows-interactive-host-preflight.ps1'
           # Hash Git blob bytes, independent of Windows working tree line endings.
           $gitBytes = & git -c core.autocrlf=false show "HEAD:.github/qa/windows-interactive-host-preflight.ps1"
@@ -35,11 +35,14 @@ jobs:
           try {
             $sha = ([BitConverter]::ToString($hasher.ComputeHash($raw))).Replace('-', '').ToLowerInvariant()
           } finally { $hasher.Dispose() }
-          if ($sha -cne '11bb6708115989329d5f504ebc9a57370720f0cbd7ba59c8f2b61be984141ae5') { throw 'HOLD: unexpected preflight input.' }
+          if ($sha -cne '173f347d2bd7369e6a46f7d328aa88bb17432a49a6c1d7b6b10efb10d6e38cde') { throw 'HOLD: unexpected preflight input.' }
           $tokens = $null
           $errors = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors)
           if ($errors.Count -ne 0) { throw 'HOLD: preflight parser.' }
           $shell = Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe'
+          $receipt = @(& $shell -NoLogo -NoProfile -NonInteractive -Sta -File $script -Mode ReceiptSelfTest)
+          if ($LASTEXITCODE -ne 0 -or $receipt.Count -ne 1 -or $receipt[0] -cne 'DEX_WIN_HOST_PREFLIGHT_RECEIPT_SELFTEST PASS') { throw 'HOLD: receipt self-test.' }
+          Write-Output 'DEDICATED RECEIPT SELF-TEST PASS'
           & $shell -NoLogo -NoProfile -NonInteractive -Sta -File $script
           if ($LASTEXITCODE -ne 0) { throw 'HOLD: hosted desktop not qualified by this test.' }

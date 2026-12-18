@@ -1,16 +1,56 @@
 [CmdletBinding()]
 param(
-  [ValidateSet('Supervisor','Sentinel','Probe')] [string]$Mode = 'Supervisor',
+  [ValidateSet('Supervisor','Sentinel','Probe','ReceiptSelfTest')] [string]$Mode = 'Supervisor',
   [ValidatePattern('^[a-f0-9]{32}$')] [string]$Nonce,
   [ValidateRange(1,2147483647)] [int]$SentinelPid
 )
 $ErrorActionPreference = 'Stop'
 $pass = 'DEX_WIN_HOST_PREFLIGHT PASS'
-$allowedHolds = @('host','desktop','uia','witness','timeout','cleanup','worker')
-function Result([string]$reason) {
+$allowedHolds = @(
+  'host','desktop','uia','witness','timeout','cleanup','worker','worker-temp',
+  'spawn-sentinel','spawn-probe','worker-handle','worker-wait','stdout-read',
+  'stdout-empty','stdout-size','stdout-shape','worker-exit-missing','worker-exit-mismatch',
+  'worker-exit-other','child-arguments','child-apartment','witness-register',
+  'witness-child','witness-event','uia-root','uia-button','uia-invoke','uia-ack'
+)
+$allowedPhases = @(
+  'probe-entry','probe-host-ok','probe-desktop-ok','probe-sta-ok',
+  'witness-register','witness-child','witness-event','witness-ok',
+  'uia-root','uia-button','uia-invoke','uia-ack','probe-complete','no-marker','marker-cap'
+)
+function Mark([string]$stage) {
+  if ($Mode -eq 'Probe' -and $allowedPhases -ccontains $stage) {
+    [Console]::Error.WriteLine('DEX_WIN_HOST_STAGE ' + $stage)
+  }
+}
+function Receipt-Reason($code, [string]$line) {
+  if ($null -eq $code) { return 'worker-exit-missing' }
+  $line = $line.Trim()
+  if (!$line) { return 'stdout-empty' }
+  if ($line -ceq $pass) {
+    if ($code -eq 0) { return '' }
+    return 'worker-exit-mismatch'
+  }
+  if ($line -cmatch '^DEX_WIN_HOST_PREFLIGHT HOLD ([a-z-]+)$' -and $allowedHolds -ccontains $Matches[1]) {
+    if ($code -eq 2) { return $Matches[1] }
+    return 'worker-exit-mismatch'
+  }
+  if ($code -ne 0 -and $code -ne 2) { return 'worker-exit-other' }
+  return 'stdout-shape'
+}
+function Marker-Phase([string]$text) {
+  $last = 'no-marker'
+  foreach ($line in $text -split '\r?\n') {
+    if ($line -cmatch '^DEX_WIN_HOST_STAGE ([a-z-]+)$' -and $allowedPhases -ccontains $Matches[1] -and
+        $Matches[1] -cnotin @('no-marker','marker-cap')) { $last = $Matches[1] }
+  }
+  return $last
+}
+function Result([string]$reason, [string]$phase) {
   if (!$reason) { [Console]::WriteLine($pass); exit 0 }
   if ($allowedHolds -cnotcontains $reason) { $reason = 'worker' }
-  [Console]::WriteLine("DEX_WIN_HOST_PREFLIGHT HOLD $reason"); exit 2
+  $suffix = if ($Mode -eq 'Supervisor' -and $allowedPhases -ccontains $phase) { ' phase=' + $phase } else { '' }
+  [Console]::WriteLine("DEX_WIN_HOST_PREFLIGHT HOLD ${reason}${suffix}"); exit 2
 }
 function Host-IsEligible {
   return $env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and
@@ -61,11 +101,38 @@ function Stop-OwnedProcess($owned) {
   if ($null -ne $owned -and !$owned.HasExited) { $owned.Kill(); if (!$owned.WaitForExit(3000)) { throw 'cleanup' } }
 }
 
-if (!(Host-IsEligible)) { Result 'host' }
-try { if (!(Desktop-IsEligible)) { Result 'desktop' } } catch { Result 'desktop' }
+if ($Mode -eq 'ReceiptSelfTest') {
+  $cases = @(
+    @{ code=0; line=$pass; expected='' },
+    @{ code=2; line='DEX_WIN_HOST_PREFLIGHT HOLD witness-event'; expected='witness-event' },
+    @{ code=1; line=$pass; expected='worker-exit-mismatch' },
+    @{ code=0; line='DEX_WIN_HOST_PREFLIGHT HOLD uia-ack'; expected='worker-exit-mismatch' },
+    @{ code=$null; line=$pass; expected='worker-exit-missing' },
+    @{ code=2; line=''; expected='stdout-empty' },
+    @{ code=2; line='arbitrary text'; expected='stdout-shape' },
+    @{ code=3; line='arbitrary text'; expected='worker-exit-other' }
+  )
+  foreach ($case in $cases) {
+    if ((Receipt-Reason $case.code $case.line) -cne $case.expected) { exit 2 }
+  }
+  if ((Marker-Phase "arbitrary text") -cne 'no-marker') { exit 2 }
+  $nl = [Environment]::NewLine
+  $fixture = 'DEX_WIN_HOST_STAGE probe-entry' + $nl + 'DEX_WIN_HOST_STAGE witness-event' + $nl + 'DEX_WIN_HOST_STAGE not-allowed' + $nl + 'untrusted content'
+  if ((Marker-Phase $fixture) -cne 'witness-event') { exit 2 }
+  [Console]::WriteLine('DEX_WIN_HOST_PREFLIGHT_RECEIPT_SELFTEST PASS'); exit 0
+}
 
-if ($Mode -ne 'Supervisor' -and (!$Nonce -or
-    [Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA)) { Result 'worker' }
+Mark 'probe-entry'
+if (!(Host-IsEligible)) { Result 'host' }
+Mark 'probe-host-ok'
+try { if (!(Desktop-IsEligible)) { Result 'desktop' } } catch { Result 'desktop' }
+Mark 'probe-desktop-ok'
+
+if ($Mode -ne 'Supervisor') {
+  if (!$Nonce -or ($Mode -eq 'Probe' -and !$SentinelPid)) { Result 'child-arguments' }
+  if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::STA) { Result 'child-apartment' }
+}
+Mark 'probe-sta-ok'
 
 if ($Mode -eq 'Sentinel') {
   try {
@@ -87,23 +154,28 @@ if ($Mode -eq 'Sentinel') {
 }
 
 if ($Mode -eq 'Probe') {
-  $reason = 'witness'
+  $reason = 'witness-register'
   $watch = 'DexCiProbe-' + $Nonce
   $child = $null
   try {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
     $query = "SELECT * FROM Win32_ProcessStartTrace WHERE ProcessName = 'cmd.exe' AND ParentProcessID = $PID AND SessionID = $session"
+    Mark 'witness-register'
     Register-CimIndicationEvent -Namespace root/cimv2 -Query $query -SourceIdentifier $watch | Out-Null
+    $reason = 'witness-child'; Mark 'witness-child'
     $child = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $env:WINDIR 'System32\cmd.exe') -ArgumentList '/d /c exit 0'
+    [void]$child.Handle
     if (!$child.WaitForExit(2500) -or $child.ExitCode -ne 0) { throw 'witness' }
+    $reason = 'witness-event'; Mark 'witness-event'
     $event = Wait-Event -SourceIdentifier $watch -Timeout 5
     $start = if ($null -ne $event) { $event.SourceEventArgs.NewEvent }
     if ($null -eq $start -or $start.ProcessID -ne $child.Id -or
         $start.ParentProcessID -ne $PID -or $start.SessionID -ne $session) { throw 'witness' }
 
+    Mark 'witness-ok'
     $reason = 'desktop'
     if (!(Desktop-IsEligible)) { throw 'desktop' }
-    $reason = 'uia'
+    $reason = 'uia-root'; Mark 'uia-root'
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $target = [Diagnostics.Process]::GetProcessById($SentinelPid)
     if ($target.SessionId -ne $session) { throw 'uia' }
@@ -120,6 +192,7 @@ if ($Mode -eq 'Probe') {
     $root = [Windows.Automation.AutomationElement]::FromHandle($handle)
     if ($root.Current.ProcessId -ne $SentinelPid -or
         $root.Current.Name -cne ('Dex CI preflight ' + $Nonce)) { throw 'uia' }
+    $reason = 'uia-button'; Mark 'uia-button'
     $condition = [Windows.Automation.PropertyCondition]::new(
       [Windows.Automation.AutomationElement]::AutomationIdProperty, 'DexCiPreflightProbeButton')
     $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
@@ -127,7 +200,9 @@ if ($Mode -eq 'Probe') {
         !$matches[0].Current.IsEnabled -or
         $matches[0].Current.ControlType -ne [Windows.Automation.ControlType]::Button) { throw 'uia' }
     $invoke = $matches[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $reason = 'uia-invoke'; Mark 'uia-invoke'
     $invoke.Invoke()
+    $reason = 'uia-ack'; Mark 'uia-ack'
     $clock.Restart()
     while ($clock.ElapsedMilliseconds -lt 2000 -and
            $root.Current.Name -cne ('Dex CI preflight ack ' + $Nonce)) { Start-Sleep -Milliseconds 50 }
@@ -135,6 +210,7 @@ if ($Mode -eq 'Probe') {
     if ($target.HasExited -or $target.MainWindowHandle -ne $handle -or
         $root.Current.ProcessId -ne $SentinelPid -or
         $root.Current.Name -cne ('Dex CI preflight ack ' + $Nonce)) { throw 'uia' }
+    Mark 'probe-complete'
     $reason = $null
   } catch {
     # Keep only the current stage; provider errors may include local details.
@@ -148,7 +224,8 @@ if ($Mode -eq 'Probe') {
   Result $reason
 }
 
-$reason = 'worker'
+$reason = 'worker-temp'
+$phase = 'no-marker'
 $ownedWindow = $null; $ownedWorker = $null; $madeDir = $false
 $dir = $null; $logs = @()
 try {
@@ -160,14 +237,20 @@ try {
   $shell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $quotedScript = '"' + $PSCommandPath + '"'
   $argsBase = '-NoLogo -NoProfile -NonInteractive -Sta -File ' + $quotedScript + ' -Nonce ' + $id
+  $reason = 'spawn-sentinel'
   $ownedWindow = Start-Process $shell -PassThru -ArgumentList ($argsBase + ' -Mode Sentinel') -RedirectStandardOutput $logs[0] -RedirectStandardError $logs[1]
+  $reason = 'spawn-probe'
   $ownedWorker = Start-Process $shell -PassThru -ArgumentList ($argsBase + ' -Mode Probe -SentinelPid ' + $ownedWindow.Id) -RedirectStandardOutput $logs[2] -RedirectStandardError $logs[3]
+  $reason = 'worker-handle'
+  [void]$ownedWorker.Handle
+  $reason = 'worker-wait'
   if (!$ownedWorker.WaitForExit(26000)) { $reason = 'timeout' }
-  elseif ((Get-Item -LiteralPath $logs[2]).Length -le 256) {
-    $result = [IO.File]::ReadAllText($logs[2]).Trim()
-    if ($ownedWorker.ExitCode -eq 0 -and $result -ceq $pass) { $reason = $null }
-    elseif ($ownedWorker.ExitCode -eq 2 -and $result -cmatch '^DEX_WIN_HOST_PREFLIGHT HOLD ([a-z]+)$' -and
-            $allowedHolds -ccontains $Matches[1]) { $reason = $Matches[1] }
+  else {
+    $reason = 'worker-exit-missing'
+    $exitCode = $ownedWorker.ExitCode
+    $reason = 'stdout-read'
+    if ((Get-Item -LiteralPath $logs[2]).Length -gt 256) { $reason = 'stdout-size' }
+    else { $reason = Receipt-Reason $exitCode ([IO.File]::ReadAllText($logs[2])) }
   }
 } catch {
   # Never pass or display raw subprocess output on a fixture fault.
@@ -177,9 +260,15 @@ try {
   }
   if ($madeDir) {
     try {
+      if ($logs.Count -eq 4 -and [IO.File]::Exists($logs[3])) {
+        if ((Get-Item -LiteralPath $logs[3]).Length -le 4096) { $phase = Marker-Phase ([IO.File]::ReadAllText($logs[3])) }
+        else { $phase = 'marker-cap' }
+      }
+    } catch { $phase = 'no-marker' }
+    try {
       foreach ($file in $logs) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
       [IO.Directory]::Delete($dir, $false)
     } catch { $reason = 'cleanup' }
   }
 }
-Result $reason
+Result $reason $phase
