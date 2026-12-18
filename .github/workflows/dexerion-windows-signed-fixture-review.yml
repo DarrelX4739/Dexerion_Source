@@ -1,0 +1,63 @@
+name: Dexerion Windows disposable signed update fixture
+on:
+  push:
+    branches: [review/windows-signed-fixture-f50b53a]
+    paths:
+      - '.github/workflows/dexerion-windows-signed-fixture-review.yml'
+      - 'experiments/windows-signed-fixture/exercise.cjs'
+      - 'experiments/windows-signed-fixture/review.ps1'
+permissions:
+  contents: read
+jobs:
+  exact-disposable-upgrade:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/windows-signed-fixture-f50b53a' &&
+      github.event_name == 'push' && !github.event.created &&
+      !github.event.forced && github.run_attempt == 1 &&
+      github.event.before == 'f50b53abbf6f155320d96d84828f92c09c50144e'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: review
+      - name: Confirm exact parent and test-only review
+        working-directory: review
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Unexpected host.' }
+          $parent = git show -s --format='%P' HEAD
+          $subject = git show -s --format='%s' HEAD
+          $actual = @(git diff-tree --no-commit-id --name-status -r HEAD)
+          $expected = @('.github/workflows/dexerion-windows-signed-fixture-review.yml',
+            'experiments/windows-signed-fixture/exercise.cjs','experiments/windows-signed-fixture/review.ps1') |
+            ForEach-Object { 'A' + [char]9 + $_ }
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or $parent -cne 'f50b53abbf6f155320d96d84828f92c09c50144e' -or
+              $subject -cne 'Test disposable Windows signed update fixture' -or ($actual -join '|') -cne ($expected -join '|')) { throw 'Unexpected review commit.' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 'f50b53abbf6f155320d96d84828f92c09c50144e'
+          persist-credentials: false
+          path: app
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Review local signed-manifest and native replacement chain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:GITHUB_WORKSPACE 'review/experiments/windows-signed-fixture'
+          $driver = Join-Path $root 'exercise.cjs'
+          $reviewer = Join-Path $root 'review.ps1'
+          & node --check $driver
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid fixture controller.' }
+          [void][scriptblock]::Create((Get-Content -Raw -LiteralPath $reviewer))
+          & $reviewer -Exact (Join-Path $env:GITHUB_WORKSPACE 'app') -Driver $driver
