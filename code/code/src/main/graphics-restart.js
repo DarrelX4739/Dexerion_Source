@@ -25,13 +25,18 @@ function restartOptions({ packaged, profileDir, devEntry, appImage, platform }) 
 // this exact attempt. Schedule relaunch only at will-quit, after normal window
 // close and persistence, and never carry a cancelled request into a later quit.
 function createGraphicsRestart(app, {
-  options, allowed = () => true, onFailure = () => {},
+  options, allowed = () => true, prepare = () => true, onFailure = () => {},
   schedule = setTimeout, clear = clearTimeout,
 }) {
   return function request() {
     if (graphicsRestartPending(app) || !allowed()) return false;
     const attempt = {};
     pending.set(app, attempt);
+    // Own the restart before preparing the live session, but do not begin
+    // shutdown until the preparation has confirmed it can be restored.
+    try {
+      if (!prepare()) { pending.delete(app); return false; }
+    } catch { pending.delete(app); return false; }
     let began = false, timer;
     const disarm = () => {
       if (pending.get(app) !== attempt) return false;

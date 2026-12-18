@@ -20,7 +20,7 @@ function between(first, last) {
   assert(i >= 0 && j > i, 'Expected actual browser lifecycle functions.');
   return source.slice(i, j);
 }
-function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {}) {
+function fixture({savedWindows=[],settings={},registryNeedsRecovery=false,profileStore=null} = {}) {
   let focused = null;
   class Window extends EventEmitter {
     static getFocusedWindow() { return focused; }
@@ -45,7 +45,7 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     }
   }
   const windows = new Map();
-  const S = {settings,tabs:{windows:savedWindows},defaultAccountId:"personal"};
+  const S = profileStore?.data || {settings,tabs:{windows:savedWindows},defaultAccountId:"personal"};
   const persisted = [], timerCallbacks = new Map();
   const registered = new Set(["default","personal","work"]);
   let timerNo = 0;
@@ -61,10 +61,10 @@ function fixture({savedWindows=[],settings={},registryNeedsRecovery=false} = {})
     agentInstance:null,searchInstance:null,credentialPrompts:new Map(),clearSkillAsks(){},
     clearCredentialChoice(){},nowPlaying:{setVisible(){}},closeOptionsMenu(){},watchOptionsMenuKeys(){},
     closeSuggest(){},disposeSuggestView(){},readerPages:new Map(),
-    profile:{accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
-    newTab(winId,url,background,{workspaceId} = {}){
+    profile:profileStore || {accountRegistryNeedsRecovery:registryNeedsRecovery,save(){persisted.push(JSON.parse(JSON.stringify(S.tabs.windows)));}},
+    newTab(winId,url,background,{workspaceId,pinned=false} = {}){
       const st=windows.get(winId);const id=++tabNo;
-      st.order.push(id);st.tabs.set(id,{id,url,title:'Loaded',workspaceId:workspaceId ?? st.activeWorkspace});
+      st.order.push(id);st.tabs.set(id,{id,url,title:'Loaded',pinned,workspaceId:workspaceId ?? st.activeWorkspace});
       if (!background) st.active = id;
       return id;
     },
@@ -1033,4 +1033,177 @@ test('retired owner still releases live tabs despite missing, dead or failing vi
   assert.equal(retried, false);
   assert.deepEqual(f.persisted.at(-1), []);
   assert.equal(f.live.size, 0);
+});
+
+// A voluntary restart must keep the live windows if it cannot put their
+// regular snapshot on durable storage. The OS quit path remains unchanged.
+const {createGraphicsRestart,restartOptions}=require('../../code/src/main/graphics-restart');
+const restartAdaptivePower=require('../../code/src/main/adaptive-power');
+const restartRoot=path.resolve('/virtual-dexerion-restart');
+const restartMain=fs.readFileSync(path.join(__dirname,'../../code/main.js'),'utf8');
+function restartSource(text,a,z){
+  const i=text.indexOf(a), j=text.indexOf(z,i+a.length);
+  assert(i>=0&&j>i,a); return text.slice(i,j);
+}
+const restartOld='https://stored.fixture/old', restartOne='https://new.fixture/one', restartTwo='https://new.fixture/two';
+const restartAfter='https://new.fixture/after-admission', restartPrivate='https://private.fixture/isolated';
+const restartPreview='https://preview.fixture/isolated';
+const restartRow=(url,accountId='personal',pinned=false)=>({
+  accountId,activeIndex:0,activeWorkspace:'main',
+  tabs:[{url,title:url,workspaceId:'main',...(pinned?{pinned:true}:{})}],
+  workspaces:[{name:'Main',id:'main',activeIndex:0}],groups:[],
+});
+
+function restartMemoryStore(restoreSession) {
+  const bytes=new Map(), handles=new Map(), attempts=[];
+  const disk=f=>path.join(restartRoot,f);
+  const seed=(f,v)=>bytes.set(disk(f),JSON.stringify(v));
+  seed('settings.json',{restoreSession,gpuMode:'hardware'});
+  seed('tabs.json',{windows:[restartRow(restartOld)]});
+  seed('accounts.json',{defaultAccountId:'personal',accounts:['default','personal','work'].map(id=>({id,name:id}))});
+  const faultError=(code='ENOENT')=>Object.assign(Error('fixture '+code),{code});
+  let fd=0, armed=false, fail=()=>false, readLocks=0;
+  return {attempts, start(fn){armed=true;fail=fn;}, raw:f=>bytes.get(disk(f)),
+    lockReads(count){readLocks=count;},
+    corrupt(f){bytes.set(disk(f),'{broken fixture');},
+    supersede(f,v){seed(f,v);},
+    fs:{readFileSync(f){
+      if(f===disk('tabs.json')&&readLocks>0){readLocks--;throw faultError('EACCES');}
+      if(!bytes.has(f))throw faultError();return bytes.get(f);
+    },existsSync:f=>bytes.has(f),
+      lstatSync(f){if(!bytes.has(f))throw faultError();return {isSymbolicLink:()=>false};}, mkdirSync(){},
+      openSync(f,flags){
+        if(flags==='wx'&&bytes.has(f))throw faultError('EEXIST');
+        handles.set(++fd,{f,flushed:false});bytes.set(f,'');return fd;
+      },
+      writeFileSync(n,data){assert(handles.has(n));bytes.set(handles.get(n).f,String(data));},
+      fsyncSync(n){assert(handles.has(n));handles.get(n).flushed=true;},
+      closeSync(n){assert(handles.has(n));}, // Keep metadata to witness flush ordering at rename.
+      unlinkSync(f){bytes.delete(f);},
+      renameSync(from,to){
+        assert(bytes.has(from));
+        const name=path.basename(to), value=JSON.parse(bytes.get(from));
+        const write=[...handles.values()].findLast(x=>x.f===from);
+        assert.equal(write.flushed,true);
+        const failed=armed&&fail(name,attempts);
+        if(armed&&['tabs.json','closed-tabs.json'].includes(name))
+          attempts.push({name,ok:!failed,strict:from.includes('.explicit-'),rows:value.windows?.map(w=>w.tabs[0].url)});
+        if(failed)throw faultError('EACCES');
+        bytes.set(to,bytes.get(from));bytes.delete(from);
+      },
+    },
+  };
+}
+function restartProfile(app,memory){
+  const filename=require.resolve('../../code/src/main/profile'), local=require('node:module').createRequire(filename), mod={exports:{}};
+  new Function('require','module','__dirname','console',fs.readFileSync(filename,'utf8'))(
+    name=>name==='electron'?{app}:name==='fs'?memory.fs:local(name),mod,path.dirname(filename),{warn(){}});
+  const profile=new mod.exports.ProfileStore();profile.load();return profile;
+}
+
+for(const [label,scenario,written,restored] of [
+  ['tabs failure refuses before quit','failure',[false,false],[restartOld]],
+  ['one transient failure retries before quit','retry',[false,true,true,true,true,true,true],[restartOne,restartTwo]],
+  ['unrelated later failure is not a tabs refusal','late-file',[true,true,true,true,true,true],[restartOne,restartTwo]],
+  ['plain Quit stays best effort','plain',[false,false,false,false,false],[restartOld]],
+  ['disabled Restore skips the restart gate','off',[false,false,false,false,false],[]],
+  ['registered unreadable tabs stay untouched','loaded-damage',[],null],
+  ['new unreadable tabs stay untouched','new-damage',[],null],
+  ['parseable malformed nested tabs stay untouched','nested-damage',[],null],
+  ['transient tabs read lock retries once','read-retry',[true,true,true,true,true,true],[restartOne,restartTwo]],
+  ['unresolved tabs read lock stays protected','read-lock',[],null],
+  ['compatible legacy file remains eligible','legacy',[true,true,true,true,true,true],[restartOne,restartTwo]],
+  ['external repair stays untouched until fresh load','external-repair',[],null],
+  ['healthy restart stores both windows','healthy',[true,true,true,true,true,true],[restartOne,restartTwo]],
+  ['only the admitted state survives a later fault','new-state',[true,false,false,false,false,false],[restartOne,restartTwo]],
+]) test('Graphics restart: '+label,async()=>{
+  const allowQuit=!['failure','loaded-damage','new-damage','nested-damage','read-lock','external-repair'].includes(scenario);
+  const app=new EventEmitter();app.getPath=k=>k==='userData'?restartRoot:'/fictional-downloads';
+  const memory=restartMemoryStore(scenario!=='off');
+  if(scenario==='loaded-damage')memory.corrupt('tabs.json');
+  const profile=restartProfile(app,memory), f=fixture({profileStore:profile});
+  if(['new-damage','external-repair'].includes(scenario))memory.corrupt('tabs.json');
+  if(scenario==='nested-damage')memory.supersede('tabs.json',{windows:[{...restartRow(restartOld,'work'),tabs:{missing:true}}]});
+  if(scenario==='legacy')memory.supersede('tabs.json',{windows:[{tabs:[{url:restartOld}]},{tabs:[],workspaces:[{id:'main'},{id:'work'}]}]});
+  if(scenario==='read-retry')memory.lockReads(1);
+  if(scenario==='read-lock')memory.lockReads(2);
+  const originalTabs=memory.raw('tabs.json'), dialogs=[];
+  const a=f.windows.get(f.context.newWindow(null,'personal',restartRow(restartOne,'personal',true)));
+  const b=f.windows.get(f.context.newWindow(null,'work',restartRow(restartTwo,'work')));
+  const preview=f.windows.get(f.context.newWindow(null,'personal',restartRow(restartPreview),{preview:true}));
+  for(const st of [a,b,preview]) {loaded(st);assert.equal(st.pendingRestore,null);}
+  const privateRoot={url:restartPrivate,open:true}; // The private window is not registered in the normal window map.
+  const trace=[], registration=new Map();
+  const menu={mainFrame:{}};a.optionsMenu={view:{webContents:menu}};
+  const event=()=>({defaultPrevented:false,preventDefault(){this.defaultPrevented=true;}});
+  app.quit=()=>{
+    trace.push('quit');
+    if(scenario==='new-state')a.tabs.get(a.active).url=restartAfter;
+    const e=event();app.emit('before-quit',e);assert.equal(e.defaultPrevented,false);
+    a.win.close();b.win.close();preview.win.close();privateRoot.open=false;
+    const ending=event();app.emit('will-quit',ending);assert.equal(ending.defaultPrevented,false);
+  };
+  app.relaunch=opts=>{trace.push('relaunch');assert.deepEqual(opts,{args:['--user-data-dir='+restartRoot]});};
+  Object.assign(f.context,{
+    app, browser:{windowCount:()=>f.windows.size,persistAll:f.persist},primaryInstance:true,profileLoaded:true,
+    process:{platform:process.platform,argv:[],env:{}},setImmediate,bootGraphicsMode:'hardware',
+    adaptivePower:restartAdaptivePower,createGraphicsRestart,restartOptions,updater:{status:()=>({busy:false})},
+    ipcMain:{on:(k,fn)=>registration.set(k,fn)},closeOptionsMenu(st){st.optionsMenu=null;},
+    showBrowserDialog:async(_,spec)=>{dialogs.push(spec);return {response:0};},
+  });
+  vm.runInContext(restartSource(restartMain,'function flushOnQuit()', "app.on('window-all-closed'")+
+    restartSource(restartMain,"app.on('before-quit', flushOnQuit);",'// Single instance')+
+    restartSource(source,'  const restartGraphics =','  // Dexerion is vertical-tabs')+
+    restartSource(source,"  ipcMain.on('dex:options-menu-choice'","  ipcMain.handle('dex:command-palette-visible'"),f.context);
+  memory.start((file,attempts)=>{
+    if(scenario==='late-file')return file==='closed-tabs.json';
+    if(file!=='tabs.json')return false;
+    if(['failure','plain','off'].includes(scenario))return true;
+    if(scenario==='retry')return !attempts.some(a=>a.name==='tabs.json');
+    return scenario==='new-state'&&trace.includes('quit');
+  });
+  if(scenario==='plain')app.quit();
+  else {
+    registration.get('dex:options-menu-choice')({sender:menu,senderFrame:menu.mainFrame},'graphics-software');
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.deepEqual(trace,allowQuit?(scenario==='plain'?['quit']:['quit','relaunch']):[]);
+  assert.equal(f.windows.size,allowQuit?0:3);
+  assert.equal(privateRoot.open,!allowQuit);
+  assert.equal(JSON.parse(memory.raw('settings.json')).gpuMode,scenario==='plain'?'hardware':'software');
+  if(!allowQuit){
+    assert.equal(memory.raw('tabs.json'),originalTabs);
+    assert.match(dialogs.at(-1).detail,/preference is saved.*couldn’t save your open tabs.*still open/);
+  }
+  const writes=memory.attempts.filter(a=>a.name==='tabs.json');
+  assert.deepEqual(writes.map(a=>a.ok),written);
+  assert.equal(writes.filter(x=>x.strict).length,scenario==='failure'||scenario==='retry'?2:['late-file','healthy','new-state','read-retry','legacy'].includes(scenario)?1:0);
+  if(scenario==='new-state'){
+    assert.deepEqual(writes[0].rows,[restartOne,restartTwo]);
+    for(const attempt of writes.slice(1))assert.deepEqual(attempt.rows,[restartAfter,restartTwo]);
+  }
+  assert.ok(!memory.raw('tabs.json').includes(restartPrivate));
+  assert.ok(!memory.raw('tabs.json').includes(restartPreview));
+  if(['loaded-damage','new-damage','nested-damage','read-lock','external-repair'].includes(scenario)){
+    // Simulate ordinary queued browser persistence after a refused Restart.
+    f.persist();
+    assert.equal(memory.raw('tabs.json'),originalTabs);
+    assert.equal(profile.saveSettingsPatch({showBookmarksBar:true}),true);
+    assert.equal(JSON.parse(memory.raw('settings.json')).showBookmarksBar,true);
+  }
+  if(scenario==='external-repair'){
+    memory.supersede('tabs.json',{windows:[restartRow('https://repaired.fixture/session','work')]});
+    const repaired=memory.raw('tabs.json');
+    f.persist();
+    assert.equal(memory.raw('tabs.json'),repaired);
+    const fresh=restartProfile(app,memory), reopened=fixture({profileStore:fresh});
+    reopened.restore();
+    assert.deepEqual([...reopened.windows.values()].flatMap(st=>st.pendingRestore?.tabs.map(t=>t.url)||[]),['https://repaired.fixture/session']);
+  }
+  if(restored){
+    const fresh=restartProfile(app,memory), reopened=fixture({profileStore:fresh});reopened.restore();
+    const urls=[...reopened.windows.values()].flatMap(st=>st.pendingRestore?.tabs.map(t=>t.url)||[]);
+    assert.deepEqual(urls,restored);
+    if(urls.length===2)assert.equal(JSON.parse(memory.raw('tabs.json')).windows[0].tabs[0].pinned,true);
+  }
 });

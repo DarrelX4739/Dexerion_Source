@@ -138,6 +138,7 @@ function graphicsChoiceFixture(t, { readFault=false, busy=false, saved='hardware
     st:{win:{isDestroyed:()=>false}},profile,S:profile.data,adaptivePower,bootGraphicsMode,
     app,createGraphicsRestart,restartOptions,updater:{status:()=>({busy})},setImmediate,
     process:{argv:['fixture'],env:{},platform:process.platform},
+    prepareGraphicsRestartSession:()=>true,
     closeOptionsMenu(){},showBrowserDialog:async(_,spec)=>{
       dialogs.push(spec);if(spec.buttons)confirm();return {response:0};
     }
@@ -344,4 +345,29 @@ test('a failed quit request cannot claim saved after losing flush confirmation',
   await f.select('graphics-software');
   assert.deepEqual(f.calls,['quit']);
   assert.match(f.dialogs.at(-1).detail,/save the graphics preference/);
+});
+
+test('restart admission owns preparation; a refused preparation never quits or prevents a later attempt', () => {
+  const app = new EventEmitter(), calls = [];
+  app.quit = () => {
+    calls.push('quit');
+    app.emit('before-quit', {});
+    app.emit('will-quit', {});
+  };
+  app.relaunch = () => calls.push('relaunch');
+  let ready = false;
+  const request = createGraphicsRestart(app, {
+    options: () => ({}),
+    prepare() {
+      calls.push('prepare');
+      assert.equal(request(), false);
+      return ready;
+    },
+  });
+  assert.equal(request(), false);
+  assert.deepEqual(calls, ['prepare']);
+  assert.equal(app.listenerCount('will-quit'), 0);
+  ready = true;
+  assert.equal(request(), true);
+  assert.deepEqual(calls, ['prepare', 'prepare', 'quit', 'relaunch']);
 });

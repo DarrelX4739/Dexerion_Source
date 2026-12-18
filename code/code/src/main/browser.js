@@ -292,8 +292,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
   let probeRound = 0;
   const S = profile.data;
   const bootGraphicsMode = adaptivePower.normalizeGpuMode(activeGraphicsMode);
-  const restartGraphics = mode => createGraphicsRestart(app, {
+  const restartGraphics = (mode, onSessionRefused) => createGraphicsRestart(app, {
     allowed: () => updater?.status()?.busy !== true,
+    prepare: () => {
+      if (prepareGraphicsRestartSession()) return true;
+      onSessionRefused();
+      return false;
+    },
     options: () => {
       // Shutdown saves run after confirmation. Use the existing failure path
       // if the requested mode is no longer backed by the settings file.
@@ -4717,27 +4722,41 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
       try { persistAll(); } catch {}
     }, CLOSE_GRACE_MS);
   }
-  function persistAll() {
+  function refreshSessionSnapshot() {
     // If account identity needs recovery, do not replace the session with
     // the fallback account's windows. The saved rows remain available after repair.
-    if (!profile.accountRegistryNeedsRecovery) {
-      // Preview windows are inspection surfaces, not part of the saved session.
-      const live = [...windows.values()].filter(st => !st.preview && getAccountMeta(st.accountId));
-      const liveById = new Map(live.map(st => [st.id, st]));
-      for (const [key, row] of deferredRestoreRows) {
-        if (!getAccountMeta(row.accountId ?? 'default')) deferredRestoreRows.delete(key);
-      }
-      // Keep original order (including delayed restores), plus the short-lived
-      // snapshot of each recently closed window so a quit burst loses nothing.
-      const wids = new Set(lastRowWids.filter(id => liveById.has(id) || pendingRows.has(id) || deferredRestoreRows.has(id)));
-      for (const st of live) wids.add(st.id);
-      for (const id of pendingRows.keys()) wids.add(id);
-      lastRowWids = [...wids];
-      S.tabs.windows = lastRowWids.map(id => {
-        const st = liveById.get(id);
-        return st ? snapshotRow(st) : pendingRows.get(id) ?? deferredRestoreRows.get(id);
-      });
+    if (profile.accountRegistryNeedsRecovery) return false;
+    // Private windows have their own registry. Preview windows are inspection
+    // surfaces, not part of the saved session.
+    const live = [...windows.values()].filter(st => !st.preview && getAccountMeta(st.accountId));
+    const liveById = new Map(live.map(st => [st.id, st]));
+    for (const [key, row] of deferredRestoreRows) {
+      if (!getAccountMeta(row.accountId ?? 'default')) deferredRestoreRows.delete(key);
     }
+    // Keep original order (including delayed restores), plus the short-lived
+    // snapshot of each recently closed window so a quit burst loses nothing.
+    const wids = new Set(lastRowWids.filter(id => liveById.has(id) || pendingRows.has(id) || deferredRestoreRows.has(id)));
+    for (const st of live) wids.add(st.id);
+    for (const id of pendingRows.keys()) wids.add(id);
+    lastRowWids = [...wids];
+    S.tabs.windows = lastRowWids.map(id => {
+      const st = liveById.get(id);
+      return st ? snapshotRow(st) : pendingRows.get(id) ?? deferredRestoreRows.get(id);
+    });
+    return true;
+  }
+
+  function prepareGraphicsRestartSession() {
+    if (S.settings.restoreSession === false) return true;
+    try {
+      if (!refreshSessionSnapshot()) return false;
+      const receipt = profile.saveGraphicsRestartSession();
+      return receipt === 'saved' || (receipt === 'retry' && profile.saveGraphicsRestartSession() === 'saved');
+    } catch { return false; }
+  }
+
+  function persistAll() {
+    refreshSessionSnapshot();
     flushAccounts();
     profile.save();
   }
@@ -8667,11 +8686,14 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
           buttons: ['Restart now', 'Later'], defaultId: 1, cancelId: 1,
         }, S.settings).then(({ response }) => {
           if (response !== 0 || st.win.isDestroyed() || S.settings.gpuMode !== pending) return;
-          if (profile.hasSavedGraphicsMode(pending) && restartGraphics(pending)) return;
+          let sessionRefused = false;
+          if (profile.hasSavedGraphicsMode(pending) && restartGraphics(pending, () => { sessionRefused = true; })) return;
           void showBrowserDialog(st.win, {
             title: 'Graphics', message: 'Dexerion can’t restart right now.',
             detail: profile.hasSavedGraphicsMode(pending)
-              ? 'The preference is saved. Finish any update, then try again from the Graphics menu.'
+              ? sessionRefused
+                ? 'The preference is saved, but Dexerion couldn’t save your open tabs. Your windows are still open.'
+                : 'The preference is saved. Finish any update, then try again from the Graphics menu.'
               : 'Couldn’t save the graphics preference.',
           }, S.settings).catch(() => {});
         }).catch(() => {});

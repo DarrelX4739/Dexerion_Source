@@ -831,6 +831,37 @@ class ProfileStore {
     return typeof enabled === 'boolean' && this.saveSettingsPatch({ restoreSession: enabled });
   }
 
+  // A voluntary Graphics restart needs an exact session-file receipt. The
+  // ordinary profile-wide save may report an error before or after tabs.
+  saveGraphicsRestartSession() {
+    if (this._unreadableSessionFiles.size) return 'unavailable';
+    const file = this._path('tabs');
+    const preserveForRecovery = () => {
+      // A save may already be queued in this profile. Reuse the normal
+      // recovery fence so refusing Restart doesn't leave those bytes exposed.
+      this._unreadableSessionFiles.add('tabs');
+      return 'unavailable';
+    };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const saved = readJson(file);
+        // The restore reader requires a tabs array for every usable window.
+        // Leave optional old fields and empty/workspace-only rows compatible.
+        if (!Array.isArray(saved?.windows) || saved.windows.some(row => !Array.isArray(row?.tabs)))
+          return preserveForRecovery();
+        break;
+      } catch (error) {
+        if (error.code === 'ENOENT' && isMissingFile(file)) break;
+        if (error instanceof SyntaxError || attempt !== 0) return preserveForRecovery();
+        // One immediate retry for a transient read failure, never a timer.
+      }
+    }
+    try {
+      fs.mkdirSync(this.dir, { recursive: true });
+      return writeJsonAtomic(file, this.data.tabs, { requireFlush: true }) ? 'saved' : 'retry';
+    } catch { return 'retry'; }
+  }
+
   // Write the profile to disk NOW and report whether it worked.
   // The deferred saveSoon() below stays for the high-frequency mutations
   // (history, session, tab churn) where a 400 ms delay is fine. A page
