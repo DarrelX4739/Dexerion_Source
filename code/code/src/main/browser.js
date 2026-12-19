@@ -8191,11 +8191,15 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     return wid;
   });
   ipcMain.handle('dex:account-default', (e, id) => {
-    needChrome(e);
+    const { st } = needChrome(e);
     profile.requireAccountRegistry();
     if (!getAccountMeta(id)) throw new Error('unknown account');
-    S.defaultAccountId = id;
-    profile.saveSoon();
+    if (!profile.setDefaultAccount(id)) {
+      void showBrowserDialog(st.win, {
+        message: 'Could not save the default account. The current default was kept.',
+      }, S.settings).catch(() => {});
+      return false;
+    }
     broadcastState();
     return true;
   });

@@ -1592,3 +1592,135 @@ test('History Delete cannot acknowledge even an absent visit when history was un
   assert.deepEqual(writes, [path.join(path.dirname(file), 'topsites.json')]);
   assert.equal(fs.readFileSync(file, 'utf8'), '{broken');
 });
+
+// Run the real default/list IPC and paired ProfileStore methods. No native
+// window is needed: the fixture owns only a caller and the existing notice.
+function defaultAccountFixture(t) {
+  const f = fixture(t), {profile, root} = f, handlers = new Map(), effects = [];
+  const file = path.join(root, 'accounts.json'), tabs = path.join(root, 'tabs.json');
+  const saveSoon = t.mock.method(profile, 'saveSoon', () => {});
+  const source = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const sender = {}, win = {}, S = profile.data;
+  function select(first, last) {
+    const a = source.indexOf(first), b = source.indexOf(last, a + first.length);
+    assert(a >= 0 && b > a, 'expected production account IPC source');
+    return source.slice(a, b);
+  }
+  new Function('ipcMain', 'needChrome', 'profile', 'getAccountMeta', 'broadcastState',
+    'showBrowserDialog', 'S', 'listAccounts', 'accountPublic',
+    select("  ipcMain.handle('dex:account-list',", "  ipcMain.handle('dex:account-create',") +
+    select("  ipcMain.handle('dex:account-default',", "  ipcMain.handle('dex:account-delete',")
+  )({handle:(name, cb)=>handlers.set(name, cb)}, e => {
+      assert.equal(e, sender);
+      return {st:{win}};
+    }, profile, id => S.accounts.find(a => a.id === id),
+    () => effects.push(['broadcast', S.defaultAccountId]),
+    (owner, {message}, settings) => {
+      assert.equal(owner, win); assert.equal(settings, S.settings);
+      effects.push(['notice', message]);
+      return Promise.resolve();
+    }, S, () => S.accounts, id => ({id}));
+  return {...f, file, tabs, effects, saveSoon, selectDefault:id=>handlers.get('dex:account-default')(sender,id),
+    badge:()=>handlers.get('dex:account-list')(sender).defaultAccountId};
+}
+const defaultAccountRows = [{id:'default',name:'Personal'}, {id:'work-1',name:'Work'}];
+const defaultAccountTabs = {windows:[{accountId:'work-1', tabs:[{url:'https://example.test/work'}]}]};
+function seedDefaultRegistry(f) {
+  fs.writeFileSync(f.file, '\uFEFF' + JSON.stringify({accounts:defaultAccountRows,defaultAccountId:'default'}) + '\n');
+  fs.writeFileSync(f.tabs, JSON.stringify(defaultAccountTabs) + '\n');
+  f.profile.load();
+}
+
+test('Make default acknowledges only a flushed registry replacement and leaves existing session files untouched', t => {
+  const f = defaultAccountFixture(t);
+  seedDefaultRegistry(f);
+  const prior = fs.readFileSync(f.file), session = fs.readFileSync(f.tabs);
+  const actualFlush = fs.fsyncSync, actualRename = fs.renameSync;
+  let phase = 'flush', flushes = 0, renames = 0;
+  t.mock.method(fs, 'fsyncSync', fd => {
+    flushes++;
+    if (phase === 'flush') throw Error('fixture flush refusal');
+    actualFlush(fd);
+  });
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    ++renames; assert.equal(to, f.file);
+    assert.deepEqual(JSON.parse(fs.readFileSync(from)), {accounts:defaultAccountRows,defaultAccountId:'work-1'});
+    if (phase === 'rename') throw Error('fixture registry lock');
+    actualRename(from,to);
+  });
+  for (phase of ['flush','rename']) {
+    assert.equal(f.selectDefault('work-1'), false);
+    assert.equal(f.badge(), 'default'); // Accounts reload obtains its Default badge here.
+    assert.deepEqual(fs.readFileSync(f.file), prior);
+    assert.deepEqual(fs.readFileSync(f.tabs), session);
+    assert.equal(fs.readdirSync(f.root).some(n=>n.startsWith('accounts.json.') && n.endsWith('.tmp')), false);
+  }
+  assert.deepEqual(f.effects.map(([kind])=>kind), ['notice','notice']);
+  assert.equal(f.saveSoon.mock.callCount(),0);
+  assert.deepEqual([flushes,renames],[2,1]);
+  phase = 'retry';
+  assert.equal(f.selectDefault('work-1'), true);
+  assert.equal(f.badge(), 'work-1');
+  assert.deepEqual(f.effects.at(-1), ['broadcast','work-1']);
+  assert.deepEqual([flushes,renames],[3,2]);
+  assert.deepEqual(fs.readFileSync(f.tabs), session);
+  const reopen = f.reopen(); reopen.load();
+  assert.equal(reopen.data.defaultAccountId,'work-1');
+  assert.deepEqual(reopen.data.tabs, defaultAccountTabs);
+});
+
+test('Make default refuses an unobserved registry edit, loss, or unreadable result and retains the current badge', t => {
+  const f = defaultAccountFixture(t);
+  seedDefaultRegistry(f);
+  const before = fs.readFileSync(f.file);
+  const session = fs.readFileSync(f.tabs);
+  const otherBytes = Buffer.from(JSON.stringify({accounts:[...defaultAccountRows,{id:'third',name:'Trip'}],defaultAccountId:'default'}));
+  for (const raw of [otherBytes, Buffer.from('{truncated registry')]) {
+    fs.writeFileSync(f.file, raw);
+    assert.equal(f.selectDefault('work-1'), false);
+    assert.equal(f.badge(),'default');
+    assert.deepEqual(fs.readFileSync(f.file),raw);
+  }
+  fs.unlinkSync(f.file);
+  assert.equal(f.selectDefault('work-1'), false);
+  assert.equal(fs.existsSync(f.file),false);
+  fs.writeFileSync(f.file,before);
+  const read = fs.readFileSync;
+  const unavailable = t.mock.method(fs,'readFileSync',(target,...args)=>{
+    if (target === f.file) throw Object.assign(Error('temporary fixture read lock'),{code:'EIO'});
+    return read(target,...args);
+  });
+  assert.equal(f.selectDefault('work-1'),false);
+  unavailable.mock.restore();
+  assert.deepEqual(fs.readFileSync(f.file), before);
+  assert.deepEqual(fs.readFileSync(f.tabs), session);
+  assert.equal(f.badge(),'default');
+  assert.deepEqual(f.effects.map(([kind])=>kind), ['notice','notice','notice','notice']);
+  assert.equal(f.selectDefault('work-1'),true); // Explicit retry after restoration of exact observed registry.
+});
+
+test('Make default can persist a just-created account when the unpaired first-run registry was truly absent', t => {
+  const f = defaultAccountFixture(t);
+  f.profile.load();
+  assert.equal(fs.existsSync(f.file),false);
+  assert.equal(f.profile.accountRegistryNeedsRecovery,false);
+  assert.throws(()=>f.selectDefault('unknown'),/unknown account/);
+  f.profile.data.accounts.push(defaultAccountRows[1]); // In-memory create before the ordinary debounce.
+  assert.equal(f.selectDefault('work-1'),true);
+  assert.equal(fs.existsSync(f.tabs),false);
+  const next = f.reopen(); next.load();
+  assert.equal(next.data.defaultAccountId,'work-1');
+  assert.deepEqual(next.data.accounts.map(a=>a.id),['default','work-1']);
+});
+
+test('Make default does not populate a missing registry over a restored named session', t => {
+  const f = defaultAccountFixture(t);
+  const raw = JSON.stringify(defaultAccountTabs);
+  fs.writeFileSync(f.tabs,raw);
+  f.profile.load();
+  assert.equal(f.profile.accountRegistryNeedsRecovery,true);
+  assert.throws(()=>f.selectDefault('default'),/could not be read/);
+  assert.equal(fs.existsSync(f.file),false);
+  assert.equal(fs.readFileSync(f.tabs,'utf8'),raw);
+  assert.deepEqual(f.effects,[]);
+});

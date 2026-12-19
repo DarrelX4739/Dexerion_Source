@@ -41,8 +41,10 @@ function validReadingList(rows) {
 // the loader only ever sees a complete document (the new one or the previous).
 // Every profile write (shared files and per-account files) goes through here.
 function writeJsonAtomic(file, value, { requireFlush = false } = {}) {
+  return writeJsonTextAtomic(file, JSON.stringify(value, null, 2), requireFlush);
+}
+function writeJsonTextAtomic(file, text, requireFlush) {
   const tmp = file + (requireFlush ? '.explicit-' + randomUUID() : '') + '.tmp';
-  const text = JSON.stringify(value, null, 2);
   let ownsTemp = false, flushed = true;
   try {
     const fd = requireFlush ? fs.openSync(tmp, 'wx', 0o600) : fs.openSync(tmp, 'w');
@@ -178,6 +180,7 @@ class ProfileStore {
     this._unreadableAccountFiles = new Map();
     this.pendingSettingsHistoryClears = new Set();
     this._unreadableSessionFiles = new Set();
+    this._accountRegistryWitness = undefined;
     this._unreadableSettings = false;
     this._unreadableFocus = false;
     this._unreadableLogins = new Set();
@@ -219,6 +222,36 @@ class ProfileStore {
     if (this.accountRegistryNeedsRecovery) {
       throw new Error('The account list could not be read. Restore accounts.json and restart Dexerion before changing accounts.');
     }
+  }
+
+  _writeAccountRegistry(defaultAccountId, requireFlush = false) {
+    const text = JSON.stringify({ accounts: this.data.accounts, defaultAccountId }, null, 2);
+    writeJsonTextAtomic(this._path('accounts'), text, requireFlush);
+    this._accountRegistryWitness = text;
+  }
+
+  setDefaultAccount(id) {
+    this.requireAccountRegistry();
+    if (!this.data.accounts.some(a => a.id === id)) return false;
+    // A confirmed first-run absence is different from a missing restored file.
+    const prior = this._accountRegistryWitness;
+    if (prior === undefined) return false;
+    const file = this._path('accounts');
+    try {
+      let bytes;
+      try { bytes = fs.readFileSync(file); }
+      catch (error) {
+        if (error.code !== 'ENOENT' || !isMissingFile(file)) throw error;
+        bytes = null;
+      }
+      // A load records raw bytes (including any BOM). Our own writer emits
+      // UTF-8 from the retained serialized text.
+      if (prior === null ? bytes !== null : !bytes?.equals(
+        typeof prior === 'string' ? Buffer.from(prior) : prior)) return false;
+      this._writeAccountRegistry(id, true);
+      this.data.defaultAccountId = id;
+      return true;
+    } catch { return false; }
   }
 
   accountDir(id) { return path.join(this.dir, 'Accounts', String(id).replace(/[^a-zA-Z0-9-_]/g, '')); }
@@ -687,6 +720,7 @@ class ProfileStore {
     // The session and its account registry form a pair. Never open tabs
     // with a guessed owner, or overwrite the original on an unrelated save.
     this._unreadableSessionFiles.clear();
+    this._accountRegistryWitness = undefined;
     this._unreadableSettings = false;
     this._unreadableFocus = false;
     this.data.settings = { ...DEFAULT_SETTINGS };
@@ -698,9 +732,13 @@ class ProfileStore {
       try {
         const p = this._path(key);
         if (key === 'tabs' || key === 'accounts') {
-          let raw;
-          try { raw = readJson(p); }
-          catch (e) {
+          let raw, registryBytes;
+          try {
+            if (key === 'accounts') {
+              registryBytes = fs.readFileSync(p);
+              raw = JSON.parse(registryBytes.toString('utf8').replace(/^\uFEFF/, ''));
+            } else raw = readJson(p);
+          } catch (e) {
             if (e.code === 'ENOENT' && isMissingFile(p)) {
               if (key === 'accounts') accountsMissing = true;
               continue;
@@ -716,6 +754,7 @@ class ProfileStore {
             }
             this.data.accounts = raw.accounts;
             this.data.defaultAccountId = raw.defaultAccountId || 'default';
+            this._accountRegistryWitness = registryBytes;
           }
           continue;
         }
@@ -784,7 +823,7 @@ class ProfileStore {
     if (this._unreadableSessionFiles.has('accounts')) {
       this._unreadableSessionFiles.add('tabs');
       this.data.tabs = { windows: [] };
-    }
+    } else if (accountsMissing) this._accountRegistryWitness = null;
     if (!this.data.settings.downloadDir) {
       this.data.settings.downloadDir = app.getPath('downloads');
     }
@@ -885,11 +924,9 @@ class ProfileStore {
       for (const key of Object.keys(this.files)) {
         if (this._unreadableSessionFiles.has(key) || (key === 'settings' && this._unreadableSettings) ||
             (key === 'focus' && this._unreadableFocus)) continue;
-        const val = key === 'accounts'
-          ? { accounts: this.data.accounts, defaultAccountId: this.data.defaultAccountId }
-          : this.data[key];
-        if (key === 'settings') this._writeSettings(val, false, true);
-        else writeJsonAtomic(this._path(key), val);
+        if (key === 'accounts') this._writeAccountRegistry(this.data.defaultAccountId);
+        else if (key === 'settings') this._writeSettings(this.data[key], false, true);
+        else writeJsonAtomic(this._path(key), this.data[key]);
       }
       const recovery = [];
       if (this._unreadableSessionFiles.size) {
