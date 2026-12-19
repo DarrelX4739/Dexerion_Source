@@ -105,6 +105,37 @@ if (currentHost) {
   };
 }
 let saveRevision = 0;
+const autoplayBaseline = new Map(), autoplayPending = new Map();
+function autoplayDraft() {
+  return {
+    autoplayDefault: el('autoplay-default').value,
+    autoplayAllowedHosts: lines('autoplay-allowed'),
+    autoplayBlockedHosts: lines('autoplay-blocked'),
+  };
+}
+function rememberAutoplay(values, revision) {
+  for (const [key, value] of Object.entries(values || {})) {
+    if (revision >= (autoplayBaseline.get(key)?.revision ?? -1)) {
+      autoplayBaseline.set(key, { value, revision });
+    }
+  }
+}
+function changedAutoplay() {
+  const changes = {};
+  for (const [key, value] of Object.entries(autoplayDraft())) {
+    const baseline = autoplayBaseline.get(key);
+    let pending;
+    // Turning a control back to its old value while a different save is
+    // pending is still an explicit edit. Leave unrelated fields unsent.
+    for (const [revision, values] of autoplayPending) {
+      if (revision > (baseline?.revision ?? -1) && Object.hasOwn(values, key)) pending = values[key];
+    }
+    const current = JSON.stringify(value);
+    if (current !== JSON.stringify(baseline?.value) ||
+        (pending !== undefined && current !== JSON.stringify(pending))) changes[key] = value;
+  }
+  return changes;
+}
 function rawDraft() {
   return [el('tracking').value, el('https').checked,
     el('tracking-exceptions').value, el('https-exceptions').value,
@@ -122,11 +153,19 @@ async function update(patch) {
   }
   const revision = patch ? ++saveRevision : saveRevision;
   const submitted = patch ? rawDraft() : null;
-  if (patch) el('status').textContent = 'Saving privacy settings…';
+  if (patch) {
+    const changes = Object.fromEntries(Object.keys(autoplayDraft())
+      .filter(key => Object.hasOwn(patch, key)).map(key => [key, patch[key]]));
+    if (Object.keys(changes).length) autoplayPending.set(revision, changes);
+    el('status').textContent = 'Saving privacy settings…';
+  }
   try {
     const data = countOnly ? await window.dexerion.invoke('dex:privacy-settings') :
       await window.dexerion.invoke('dex:privacy-settings', patch);
-    if (patch && revision !== saveRevision) return;
+    if (patch && revision !== saveRevision) {
+      if (validSnapshot(data)) rememberAutoplay(autoplayPending.get(revision), revision);
+      return;
+    }
     if (!validSnapshot(data)) throw new Error('Invalid privacy settings response.');
     if (countOnly) {
       count(data.blockedTrackers);
@@ -144,6 +183,11 @@ async function update(patch) {
       el('autoplay-allowed').value = (data.autoplayAllowedHosts || []).join('\n');
       el('autoplay-blocked').value = (data.autoplayBlockedHosts || []).join('\n');
       if (currentHost) el('autoplay-allowed').dispatchEvent(new Event('input'));
+      rememberAutoplay(autoplayDraft(), revision);
+    } else {
+      // The current draft wasn't repainted. Record only values this request
+      // actually sent; a peer's unseen values aren't edits in this form.
+      rememberAutoplay(autoplayPending.get(revision), revision);
     }
     count(data.blockedTrackers);
     el('controls').disabled = false;
@@ -159,7 +203,8 @@ async function update(patch) {
       el('status').textContent = err?.message || 'Privacy settings unavailable.';
     }
   } finally {
-    if (!patch) {
+    if (patch) autoplayPending.delete(revision);
+    else {
       reading = false;
       refresh.removeAttribute('aria-disabled');
     }
@@ -171,8 +216,7 @@ el('privacy').onsubmit = e => {
   update({
     trackingMode: el('tracking').value, httpsOnly: el('https').checked,
     trackingExceptions: lines('tracking-exceptions'), httpsExceptions: lines('https-exceptions'),
-    autoplayDefault: el('autoplay-default').value, autoplayAllowedHosts: lines('autoplay-allowed'),
-    autoplayBlockedHosts: lines('autoplay-blocked'),
+    ...changedAutoplay(),
   });
 };
 refresh.onclick = () => update();

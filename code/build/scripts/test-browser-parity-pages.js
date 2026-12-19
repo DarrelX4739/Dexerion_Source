@@ -362,7 +362,6 @@ it('privacy count refresh preserves edits, selection and pending or completed Sa
   assert.equal(writes.length, 2);
   assert.deepEqual(structuredClone(writes[0].patch), {
     trackingMode: 'strict', httpsOnly: true, trackingExceptions: ['draft.test'], httpsExceptions: ['two.test'],
-    autoplayDefault: 'block', autoplayAllowedHosts: ['three.test'], autoplayBlockedHosts: ['four.test'],
   });
 });
 
@@ -1032,4 +1031,124 @@ it('Bookmarks discards replies and retry clicks after recovery host replacement'
   }
   retry.click();
   assert.equal(f.reads.length,3);
+});
+
+// Two independent owned views share one preference store, as in the real
+// browser. Its backend already applies just the keys supplied in the patch.
+async function autoplaySharedViews() {
+  const state = {...privacySnapshot, autoplayDefault:'allow', autoplayAllowedHosts:[], autoplayBlockedHosts:[]};
+  const writes = [];
+  async function open(label) {
+    const pending = [];
+    let hold = false;
+    const dom = await startPage('privacy.html', (channel, patch) => {
+      if(channel==='dex:popup-site-settings'||channel==='dex:media-site-permissions')return [];
+      assert.equal(channel,'dex:privacy-settings');
+      if(!patch)return structuredClone(state);
+      const own = structuredClone(patch);
+      writes.push({label, patch:own});
+      const commit = () => structuredClone(Object.assign(state,own));
+      if(!hold)return commit();
+      return new Promise((resolve,reject)=>pending.push({resolve:(snapshot=commit())=>resolve(snapshot),reject,commit}));
+    });
+    const d=dom.window.document, $=id=>d.getElementById(id);
+    return {dom,$,pending,wait(){hold=true;},resume(){hold=false;},
+      save(){$('privacy').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));}};
+  }
+  return {state,writes,open};
+}
+const autoplayOnly = patch => Object.fromEntries(Object.entries(patch).filter(([key])=>key.startsWith('autoplay')));
+
+it('a stale second Privacy tab saves only its explicit autoplay edit and leaves the peer default intact', async()=>{
+  const f=await autoplaySharedViews();
+  const A=await f.open('A'), B=await f.open('B');
+  try {
+    A.$('autoplay-default').value='block'; A.save(); await flush();
+    assert.equal(f.state.autoplayDefault,'block');
+    B.$('autoplay-allowed').value='music.fixture.test'; B.save(); await flush();
+    assert.equal(f.state.autoplayDefault,'block');
+    assert.deepEqual(f.state.autoplayAllowedHosts,['music.fixture.test']);
+    assert.deepEqual(f.writes.map(x=>autoplayOnly(x.patch)),[
+      {autoplayDefault:'block'}, {autoplayAllowedHosts:['music.fixture.test']},
+    ]);
+    assert.equal(B.$('autoplay-default').value,'block');
+    assert.match(B.$('status').textContent,/Privacy settings saved/);
+    // A deliberate edit of the same field still wins on the next Save.
+    B.$('autoplay-default').value='allow'; B.save(); await flush();
+    assert.equal(f.state.autoplayDefault,'allow');
+    assert.deepEqual(autoplayOnly(f.writes.at(-1).patch),{autoplayDefault:'allow'});
+    assert.deepEqual(f.state.autoplayAllowedHosts,['music.fixture.test']);
+  } finally {A.dom.window.close(); B.dom.window.close();}
+});
+
+it('an autoplay change undone before this tab submits does not replace a peer save', async()=>{
+  const f=await autoplaySharedViews(), A=await f.open('A'), B=await f.open('B');
+  try {
+    const changeDefault = (view, value) => {
+      const select = view.$('autoplay-default');
+      select.value=value;
+      select.dispatchEvent(new view.dom.window.Event('change',{bubbles:true}));
+    };
+    assert.equal(A.$('autoplay-default').value,'allow');
+    changeDefault(B,'block'); B.save(); await flush();
+    assert.equal(f.state.autoplayDefault,'block');
+    assert.equal(A.$('autoplay-default').value,'allow');
+    changeDefault(A,'block');
+    changeDefault(A,'allow'); // Back to this form's own visible baseline.
+    assert.equal(f.writes.length,1,'changes alone do not write');
+    A.save(); await flush();
+    assert.deepEqual(f.writes.map(x=>autoplayOnly(x.patch)),[{autoplayDefault:'block'},{}]);
+    assert.equal(f.state.autoplayDefault,'block');
+    assert.equal(A.$('autoplay-default').value,'block');
+    assert.match(A.$('status').textContent,/Privacy settings saved/);
+  } finally {A.dom.window.close(); B.dom.window.close();}
+});
+
+it('explicit autoplay reversion while a save is pending wins and a late reply cannot make it dirty again', async()=>{
+  const f=await autoplaySharedViews();
+  const A=await f.open('A');
+  try {
+    A.wait();
+    A.$('autoplay-default').value='block'; A.save();
+    const earlier = A.pending[0].commit();
+    A.$('autoplay-default').value='allow'; A.save();
+    const later = A.pending[1].commit();
+    A.pending[1].resolve(later); await flush();
+    A.pending[0].resolve(earlier); await flush();
+    assert.deepEqual(f.writes.map(x=>autoplayOnly(x.patch)),[
+      {autoplayDefault:'block'}, {autoplayDefault:'allow'},
+    ]);
+    assert.equal(f.state.autoplayDefault,'allow');
+    assert.equal(A.$('autoplay-default').value,'allow');
+    A.resume(); A.save(); await flush();
+    assert.deepEqual(autoplayOnly(f.writes.at(-1).patch),{});
+  } finally {A.dom.window.close();}
+});
+
+it('autoplay save failure preserves the retry draft; an unseen peer value is not an edit', async()=>{
+  const f=await autoplaySharedViews(), A=await f.open('A'), B=await f.open('B');
+  try {
+    A.wait();
+    A.$('autoplay-allowed').value='  music.fixture.test  ';
+    A.save();
+    A.pending[0].reject(Error('Could not save')); await flush();
+    assert.equal(A.$('autoplay-allowed').value,'  music.fixture.test  ');
+    assert.equal(A.$('status').textContent,'Could not save');
+    A.save();
+    B.$('autoplay-default').value='block'; B.save(); await flush();
+    A.$('autoplay-blocked').value='video.fixture.test';
+    A.pending[1].resolve(); await flush();
+    assert.equal(A.$('autoplay-default').value,'allow','existing draft protection did not repaint');
+    assert.equal(A.$('autoplay-blocked').value,'video.fixture.test');
+    assert.match(A.$('status').textContent,/newer edits are still unsaved/);
+    A.resume(); A.save(); await flush();
+    assert.deepEqual(f.writes.map(x=>autoplayOnly(x.patch)),[
+      {autoplayAllowedHosts:['music.fixture.test']}, {autoplayAllowedHosts:['music.fixture.test']},
+      {autoplayDefault:'block'}, {autoplayBlockedHosts:['video.fixture.test']},
+    ]);
+    assert.equal(f.state.autoplayDefault,'block');
+    assert.equal(A.$('autoplay-default').value,'block');
+    assert.deepEqual(f.state.autoplayAllowedHosts,['music.fixture.test']);
+    assert.deepEqual(f.state.autoplayBlockedHosts,['video.fixture.test']);
+  } finally {A.dom.window.close(); B.dom.window.close();}
 });
