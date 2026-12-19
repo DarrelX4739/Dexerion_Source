@@ -43,6 +43,21 @@ The benchmark runs on Windows and Ubuntu runners. It is separate from the
 Debian installer smoke test, and does not establish GNOME/KDE behavior
 or general browser performance on its own.
 
+## Local Windows power diagnostics
+
+`npm run bench:power` records at most one pair per named scenario, always
+Edge before Dexerion. The `browsing` and `video` labels use the same synthetic
+canvas animation, not video decoding. `sampleCount` counts meter readings
+within one browser run, not independent pairs.
+
+The default Windows RAPL meter measures CPU-package power, not separate GPU
+or whole-device power, and cannot establish battery life. The benchmark can
+report partial or `noiseLimited` results; `power-compare.js` summarizes existing
+JSON without qualifying it. Treat both as diagnostics, not evidence of release
+parity with Edge. For a release comparison, require 20 complete, order-balanced,
+qualified pairs per workload, with verified teardown and independent GPU and
+device-power measurements.
+
 ## First measured baseline
 
 [CI run 46112423370](https://github.com/Chibbit-99/Dexerion_Source/actions/runs/46112423370)
