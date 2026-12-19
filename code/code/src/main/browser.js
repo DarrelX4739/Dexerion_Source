@@ -6073,13 +6073,19 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     // 5000 entries and the old loop lowercased every entry on a miss, so fast
     // typing blocked the event loop. Most-recent 500 still covers what users
     // expect from suggestions while bounding the work to a constant.
-    const recent = A.history.length > 500 ? A.history.slice(0, 500) : A.history;
+    // Look at the same bounded prefix without copying visits we may not read.
+    const history = A.history;
+    const array = Array.isArray(history);
+    const recent = array ? history : (history.length > 500 ? history.slice(0, 500) : history);
+    const historyCap = Math.min(5, cap);
+    let remaining = array ? 500 : Infinity;
     for (const h of recent) {
-      if (out.length >= Math.min(5, cap)) break;
+      if (out.length >= historyCap) break;
       if (((h.title || '') + ' ' + h.url).toLowerCase().includes(lq) && !seen.has(h.url)) {
         seen.add(h.url);
         out.push({ label: h.title || h.url, sub: h.url, icon: '◷', kind: 'goto', url: h.url });
       }
+      if (--remaining === 0) break;
     }
     if (out.length >= Math.min(6, cap)) return out.slice(0, cap);
     for (const b of Object.values(A.bookmarks.roots).flat()) {

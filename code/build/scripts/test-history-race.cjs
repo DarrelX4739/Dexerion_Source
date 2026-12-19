@@ -594,3 +594,71 @@ test('History keeps one healthy finish after five changes and ignores HTTP error
     assert.equal(saves.length, status === 200 ? 2 : 1);
   }
 });
+
+function addressHistorySuggestions(history) {
+  const source = fs.readFileSync(path.join(__dirname,'../../code/src/main/browser.js'),'utf8');
+  const begin = source.indexOf('  function buildSuggestLocal(');
+  const end = source.indexOf('  async function enrichSuggestions(',begin);
+  assert.ok(begin >= 0 && end > begin,'the actual local suggestion builder is required');
+  const row = (title, n) => ({title,url:'https://fixture.invalid/visit-'+n});
+  const b = row('Notebook bookmark',900);
+  const A = {history,bookmarks:{roots:{bar:[row('Notebook duplicate',1),b],
+    other:[b,row('Notebook other',901)]}}};
+  return new Function('Aof',source.slice(begin,end)+'\nreturn buildSuggestLocal;')(() => ({A}));
+}
+function observedAddressHistory(rows) {
+  const reads = [], slices = [];
+  const history = new Proxy(rows,{get(target, key, receiver) {
+    if (key === 'slice') return (from, to) => {
+      slices.push([from,to]);
+      return Array.prototype.slice.call(receiver,from,to);
+    };
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads.push(Number(key));
+    return Reflect.get(target,key,receiver);
+  }});
+  return {history, reads, slices};
+}
+const suggestionVisit = (title,n) => ({title,url:'https://fixture.invalid/visit-'+n});
+const localSuggestionUrls = result => result.slice(1).map(row => row.url);
+
+test('local address suggestions use only demanded leading history rows without changing result order', () => {
+  const rows = Array.from({length:700},(_,i)=>suggestionVisit('Unrelated entry',i));
+  for (const i of [1,2,3,4,5]) rows[i].title = 'Notebook '+i;
+  rows[2].url = rows[1].url;
+  const {history, reads, slices} = observedAddressHistory(rows);
+  const build = addressHistorySuggestions(history);
+  const result = build({},'  NoTeBoOk  ');
+  assert.deepEqual(result[0],{label:'NoTeBoOk',sub:'Search',icon:'⌕',kind:'search',phrase:'NoTeBoOk'});
+  assert.deepEqual(localSuggestionUrls(result),[1,3,4,5,900].map(i=>suggestionVisit('',i).url));
+  assert.deepEqual(result.slice(1).map(row=>row.icon),['◷','◷','◷','◷','★']);
+  assert.deepEqual(slices,[]);
+  assert.ok(reads.length <= 7,'enforce bounded reads before the first four accepted visits');
+});
+
+test('local address suggestion misses stop before index 500 and preserve late results and bookmarks', () => {
+  const rows = Array.from({length:800},(_,i)=>suggestionVisit('Unrelated entry',i));
+  rows[499].title = 'Notebook final included visit';
+  rows[500].title = 'Notebook first excluded visit';
+  const {history, reads, slices} = observedAddressHistory(rows);
+  const build = addressHistorySuggestions(history);
+  assert.deepEqual(localSuggestionUrls(build({},'notebook',10)),[499,1,900,901].map(i=>suggestionVisit('',i).url));
+  assert.equal(reads.length,500);
+  assert.equal(reads.at(-1),499);
+  assert.deepEqual(slices,[]);
+  reads.length = 0;
+  assert.deepEqual(localSuggestionUrls(build({},'first excluded',10)),[]);
+  assert.equal(reads.length,500);
+  assert.equal(reads.at(-1),499);
+  assert.deepEqual(slices,[]);
+});
+
+test('local address suggestions retain search-only cap, zero query, short and empty history fallback', () => {
+  const short = addressHistorySuggestions([suggestionVisit('Notebook one',1),suggestionVisit('Notebook two',2)]);
+  assert.deepEqual(short({},'   '),[]);
+  assert.deepEqual(localSuggestionUrls(short({},'notebook')), [1,2,900,901].map(i=>suggestionVisit('',i).url));
+  assert.deepEqual(localSuggestionUrls(short({},'notebook',1)),[]);
+  assert.deepEqual(localSuggestionUrls(short({},'notebook',2)),[suggestionVisit('',1).url]);
+  const expected = [1,900,901].map(i=>suggestionVisit('',i).url);
+  assert.deepEqual(localSuggestionUrls(addressHistorySuggestions([])({},'notebook')),expected);
+  assert.deepEqual(localSuggestionUrls(addressHistorySuggestions('old visit '.repeat(80))({},'notebook')),expected);
+});
