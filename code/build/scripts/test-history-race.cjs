@@ -90,6 +90,117 @@ test('pointer deletion does not start keyboard focus restoration', async t=>{
   assert.equal(f.document.activeElement,f.document.body);
 });
 
+
+for(const historyFocus of ['Open','Delete','missing','older duplicate','newer duplicate']){
+  test('a filtered keyboard-delete refresh preserves only its surviving moved control: '+historyFocus,async t=>{
+    const f=fixture();t.after(f.close);
+    f.requests[0].resolve([]);await drain();
+    f.q.focus();f.search('match');
+    const first=entry('match-first'), peer=entry('match-peer');
+    const earlier={...peer,at:peer.at-1,title:'matching previous visit'};
+    const sameTime={...peer,title:'matching duplicate'};
+    const before=[first,earlier,peer];
+    if(historyFocus==='older duplicate')before.push(sameTime);
+    f.requests.at(-1).resolve(before);await drain();
+    const del=buttons(f)[0];del.focus();del.click();
+    const write=f.requests.at(-1);assert.equal(write.channel,'dex:history-delete');assert.equal(write.query,first.url);
+    write.resolve(true);await drain();
+    const read=f.requests.at(-1);assert.equal(read.channel,'dex:history');assert.equal(read.query,'match');
+    const role=historyFocus==='Delete'?'.actions button':'.main';
+    const oldControl=f.list.querySelectorAll(role)[2];
+    oldControl.focus();
+    assert.equal(f.document.activeElement,oldControl);
+    assert.equal(focusedRow(f),peer.title);
+    const remaining=historyFocus==='missing'?[earlier]:historyFocus==='newer duplicate'?[earlier,peer,sameTime]:[earlier,peer];
+    read.resolve(remaining);await drain();
+    assert.equal(f.q.value,'match');
+    assert.deepEqual(f.failures,[]);
+    assert.equal(f.list.querySelectorAll('.dx-item').length,remaining.length);
+    assert.equal(oldControl.isConnected,false);
+    if(historyFocus==='Open'||historyFocus==='Delete'){
+      assert.equal(f.document.activeElement,f.list.querySelectorAll(role)[1],
+        'retain the intended control for the exact visit, not a different visit to the same URL');
+      assert.equal(focusedRow(f),peer.title);
+    }else{
+      assert.equal(f.document.activeElement,f.document.body,'do not substitute a different or ambiguous visit');
+    }
+  });
+}
+
+
+test('a prior keyboard deletion does not transfer focus in a newer applied filter',async t=>{
+  const f=fixture();t.after(f.close);
+  f.requests[0].resolve([]);await drain();
+  const old=entry('old-entry'), peer=entry('new-peer');
+  f.q.focus();f.search('old');
+  f.requests.at(-1).resolve([old]);await drain();
+  const del=buttons(f)[0];del.focus();del.click();
+  const write=f.requests.at(-1);
+  assert.equal(write.channel,'dex:history-delete');
+  f.q.focus();f.search('new');
+  const current=f.requests.at(-1);assert.equal(current.query,'new');
+  current.resolve([peer]);await drain();
+  const newer=f.list.querySelector('.main');newer.focus();
+  assert.equal(f.document.activeElement,newer);
+  write.resolve(true);await drain();
+  const refreshed=f.requests.at(-1);assert.equal(refreshed.query,'new');
+  refreshed.resolve([peer]);await drain();
+  assert.equal(f.q.value,'new');
+  assert.equal(f.list.querySelector('b').textContent,peer.title);
+  assert.equal(f.document.activeElement,f.document.body,'old delete cannot acquire focus in a newer filter');
+});
+
+for(const order of ['older ack first','newer ack first','newer starts during read']){
+  test('an older keyboard delete does not transfer focus after a newer pointer delete: '+order,async t=>{
+    const f=fixture();t.after(f.close);
+    const first=entry('match-first'), second=entry('match-second'), peer=entry('match-peer');
+    f.requests[0].resolve([]);await drain();
+    f.q.focus();f.search('match');
+    f.requests.at(-1).resolve([first,second,peer]);await drain();
+    const del=buttons(f)[0];del.focus();del.click();
+    const old=f.requests.at(-1);
+    assert.equal(old.channel,'dex:history-delete');
+    const startNew=()=>{
+      const pointer=new f.document.defaultView.MouseEvent('click',{bubbles:true,detail:1});
+      buttons(f)[1].dispatchEvent(pointer);
+      const newer=f.requests.at(-1);
+      assert.equal(newer.channel,'dex:history-delete');
+      assert.equal(newer.query,second.url);
+      return newer;
+    };
+    let newer, refreshed;
+    if(order==='newer starts during read'){
+      old.resolve(true);await drain();
+      refreshed=f.requests.at(-1);
+      newer=startNew();
+    }else{
+      newer=startNew();
+      if(order==='newer ack first'){
+        newer.resolve(true);await drain();
+        f.requests.at(-1).resolve([first,peer]);await drain();
+      }
+    }
+    const target=[...f.list.querySelectorAll('.main')].at(-1);target.focus();
+    assert.equal(f.document.activeElement,target);
+    assert.equal(focusedRow(f),peer.title);
+    if(!refreshed){
+      old.resolve(true);await drain();
+      refreshed=f.requests.at(-1);
+    }
+    assert.equal(refreshed.channel,'dex:history');
+    assert.equal(refreshed.query,'match');
+    refreshed.resolve(order==='newer ack first'?[peer]:[second,peer]);await drain();
+    assert.equal(f.document.activeElement,f.document.body,'old delete cannot acquire focus after a newer delete');
+    assert.equal(f.q.value,'match');
+    assert.equal(f.list.querySelectorAll('.main').length,order==='newer ack first'?1:2);
+    if(order!=='newer ack first'){
+      newer.resolve(false);await drain();
+      assert.match(f.document.getElementById('delete-error').textContent,/could not delete.*try again/i);
+      assert.equal(f.document.activeElement,f.document.body);
+    }
+  });
+}
+
 test('pre-existing History status emits one message per committed empty transition', async t=>{
   const f=fixture();t.after(f.close);
   const status=f.document.getElementById('search-status');

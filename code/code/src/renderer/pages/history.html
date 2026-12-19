@@ -43,6 +43,7 @@ let latestRequest=0;
 let searchView=0;
 let latestDelete=0;
 const deleteError=document.getElementById('delete-error');
+const visitRows=new WeakMap();
 function hueOf(h){let n=0;for(const c of h)n=(n*31+c.charCodeAt(0))%360;return n;}
 function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,'');}catch{return u||'';}}
 
@@ -54,7 +55,25 @@ function empty(title,sub){
   list.appendChild(d);
 }
 
-async function load(restoreFocus){
+function survivingDeleteRefreshControl(rows,origin){
+  if(!origin||!document.hasFocus())return null;
+  const active=document.activeElement;
+  if(active===origin||!list.contains(active))return null;
+  const prior=visitRows.get(active.closest('.dx-item'));
+  if(!prior||typeof prior.url!=='string'||!Number.isFinite(prior.at)||prior.at<=0)return null;
+  const control=active===prior.open?'open':active===prior.button?'button':null;
+  if(!control)return null;
+  // The history records have no visit IDs. Do not guess when two visits
+  // share both the URL and the timestamp, even if only one survives.
+  const same=record=>record?.url===prior.url&&record?.at===prior.at;
+  let count=0;
+  for(const row of list.children)if(same(visitRows.get(row))&&++count>1)return null;
+  if(count!==1)return null;
+  const matching=rows.filter(same);
+  return matching.length===1?matching[0][control]:null;
+}
+
+async function load(restoreFocus,readDeleteOrigin){
   const request=++latestRequest;
   const view=searchView;
   const term=committedQuery;
@@ -107,7 +126,9 @@ async function load(restoreFocus){
     main.title='Open '+x.url;
 
     const del=document.createElement('button');del.className='btn ghost';del.textContent='Delete';
-    const index=deleteButtons.push({url:x.url,button:del})-1;
+    const visit={url:x.url,at:x.at,open:main,button:del};
+    visitRows.set(row,visit);
+    const index=deleteButtons.push(visit)-1;
     // The next row gets focus after deletion. Holding a key must not
     // turn that same gesture into permission to delete the next row.
     del.addEventListener('keydown',e=>{
@@ -120,7 +141,8 @@ async function load(restoreFocus){
       pending=true;
       const attempt=++latestDelete;
       deleteError.textContent='';
-      let moved=e.detail!==0||document.activeElement!==del||!document.hasFocus();
+      const keyboardOrigin=e.detail===0&&document.activeElement===del&&document.hasFocus()?del:null;
+      let moved=!keyboardOrigin;
       const loseFocus=()=>{moved=true;};
       del.addEventListener('blur',loseFocus,{once:true});
       window.addEventListener('blur',loseFocus,{once:true});
@@ -141,7 +163,8 @@ async function load(restoreFocus){
           if(moved||latestRequest!==request+1||!document.hasFocus()||document.activeElement!==del)return null;
           // Prefer a surviving following row; only then look backwards.
           return [...deleteButtons.slice(index+1),...deleteButtons.slice(0,index).reverse()].map(row=>row.url);
-        });
+        },()=>keyboardOrigin && view===searchView && attempt===latestDelete &&
+          latestRequest===request+1 && list.contains(keyboardOrigin) ? keyboardOrigin : null);
       }finally{
         pending=false;
         del.removeEventListener('blur',loseFocus);
@@ -153,13 +176,14 @@ async function load(restoreFocus){
     row.append(fav,main,acts);
     content.appendChild(row);
   }
+  const survivor=focus?null:survivingDeleteRefreshControl(deleteButtons,readDeleteOrigin?.());
   list.replaceChildren(content);
   if(focus){
     const byUrl=new Map();
     for(const row of deleteButtons)if(!byUrl.has(row.url))byUrl.set(row.url,row.button);
     const target=focus.map(url=>byUrl.get(url)).find(Boolean)||q;
     target.focus();
-  }
+  }else survivor?.focus();
 }
 function commitSearch(e){
   if(e.isComposing)return;
