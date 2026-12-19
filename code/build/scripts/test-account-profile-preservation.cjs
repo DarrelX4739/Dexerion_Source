@@ -1724,3 +1724,116 @@ test('Make default does not populate a missing registry over a restored named se
   assert.equal(fs.readFileSync(f.tabs,'utf8'),raw);
   assert.deepEqual(f.effects,[]);
 });
+
+// Activate exactly the Settings checkbox's production change binding. The
+// elements are inert; the enrolled fixture below uses the real profile files.
+function bookmarkBarTransactionFixture(t) {
+  const f = fixture(t), { profile, root } = f, S = profile.data, handlers = new Map(), requests = [];
+  const browser = fs.readFileSync(require.resolve('../../code/src/main/browser'), 'utf8');
+  const settingsPage = fs.readFileSync(path.join(__dirname, '../../code/src/renderer/pages/settings.html'), 'utf8');
+  const docFrame = {url:'dexerion://settings/'}, sender = {mainFrame:docFrame};
+  const owner = {sender, senderFrame:docFrame};
+  function select(source, start, stop) {
+    const from=source.indexOf(start), to=source.indexOf(stop, from+start.length);
+    assert(from>=0 && to>from, 'expected exact Settings code');
+    return source.slice(from,to);
+  }
+  const scope = {
+    ipcMain:{handle:(name,cb)=>handlers.set(name,cb)}, needChrome:()=>({}), S,
+    profile:{saveSettingsPatch(change,opts){
+      requests.push({change:{...change}, strict:opts.requireFlush});
+      return profile.saveSettingsPatch(change,opts);
+    }}, SEARCH_ENGINES:f.profileExports.SEARCH_ENGINES,
+    textSize:require('../../code/src/main/text-size'), uiZoom:require('../../code/src/main/ui-zoom'),
+    appearancePatch:require('../../code/src/main/appearance').appearancePatch, windows:new Map(),
+  };
+  new Function(...Object.keys(scope),
+    select(browser,"  ipcMain.handle('dex:settings',","  function announceSessionRestore") +
+    select(browser,"  ipcMain.handle('dex:settings-save',","  // ---------- Focus Timer")
+  )(...Object.values(scope));
+  const file = path.join(root,'settings.json'), initial = {...S.settings,
+    showBookmarksBar:false, opaqueFixture:'keep'}; // Preserve unrelated settings as well as unrelated files.
+  const baseline = JSON.stringify(initial) + '\n';
+  fs.writeFileSync(file, baseline);
+  Object.assign(S.settings,initial);
+  const scopes = new Map([
+    [path.join(root,'tabs.json'),'{"windows":[{"accountId":"default","tabs":[{"url":"about:blank"}]}]}\n'],
+    [path.join(root,'focus.json'),'{"modes":[{"id":"owned-fixture"}]}\n'],
+    [path.join(f.accountDir,'bookmarks.json'),'{"roots":{"bar":[],"other":[]}}\n'],
+  ]);
+  fs.mkdirSync(f.accountDir,{recursive:true});
+  for(const [p, bytes] of scopes)fs.writeFileSync(p,bytes);
+  const bar = {checked:false};
+  const toast = {textContent:'', error:false, classList:{
+    toggle(name, value){assert.equal(name,'err');toast.error=Boolean(value);},add(){},remove(){},
+  }};
+  const document = {getElementById(id){ if(id==='bar')return bar;assert.equal(id,'saved');return toast; }};
+  const window = {dexerion:{invoke:async(name,...args)=>handlers.get(name)(owner,...args)}};
+  new Function('document','window','s','setTimeout','clearTimeout',
+    select(settingsPage,"function toast(msg,err,owner){","function paintTheme(){") +
+    select(settingsPage,"  const settingsRevision=new Map();","  for(const [id,key,type] of [") +
+    '\nbindField("bar","showBookmarksBar","flag");'
+  )(document,window,S.settings,()=>1,()=>{});
+  return {...f,file,baseline,scopes,bar,toast,requests,owner,
+    invoke:(patch, event = owner)=>handlers.get('dex:settings-save')(event,patch)};
+}
+
+test('Show bookmarks bar reports Saved only after its settings flush and replacement', async t => {
+  const f = bookmarkBarTransactionFixture(t);
+  const open=fs.openSync, flush=fs.fsyncSync, rename=fs.renameSync, fds=new Set(), stages=[];
+  let fault;
+  t.mock.method(fs,'openSync',(p,...args)=>{
+    const fd=open(p,...args);
+    if(typeof p==='string' && p.startsWith(f.file) && p.endsWith('.tmp'))fds.add(fd);
+    return fd;
+  });
+  const close=fs.closeSync;
+  t.mock.method(fs,'closeSync',fd=>{fds.delete(fd);return close(fd);});
+  t.mock.method(fs,'fsyncSync',fd=>{
+    if(fds.has(fd)){
+      stages.push('flush');
+      if(fault==='flush')throw Object.assign(Error('fixture flush refusal'),{code:'EIO'});
+    }
+    return flush(fd);
+  });
+  t.mock.method(fs,'renameSync',(from,to)=>{
+    if(to===f.file){
+      stages.push('replace');
+      if(fault==='rename')throw Object.assign(Error('fixture replace refusal'),{code:'EPERM'});
+    }
+    return rename(from,to);
+  });
+  assert.deepEqual(f.requests,[]);
+  for(fault of ['flush','rename','healthy']){
+    stages.length=0;
+    f.bar.checked=true;
+    await f.bar.onchange();
+    const success=fault==='healthy';
+    // On the stock flush-red arm this is exactly "Saved", not that readback failed.
+    assert.equal(f.toast.error,!success,`unexpected acknowledgement after ${fault}: ${f.toast.textContent}`);
+    assert.equal(f.toast.textContent,success?'Saved':'Could not save your settings.');
+    assert.deepEqual(stages,fault==='flush'?['flush']:['flush','replace']);
+    assert.equal(f.bar.checked,success);
+    assert.equal(f.profile.data.settings.showBookmarksBar,success);
+    const bytes=fs.readFileSync(f.file,'utf8');
+    if(!success)assert.equal(bytes,f.baseline);
+    assert.equal(JSON.parse(bytes).showBookmarksBar,success);
+    assert.equal(JSON.parse(bytes).opaqueFixture,'keep');
+    for(const [p, raw] of f.scopes)assert.equal(fs.readFileSync(p,'utf8'),raw);
+    assert.deepEqual(fs.readdirSync(f.root).filter(name=>name.endsWith('.tmp')),[]);
+  }
+  assert.deepEqual(f.requests,[true,true,true].map(strict=>({change:{showBookmarksBar:true},strict})));
+});
+
+test('the bookmarks acknowledgement does not affect generic or non-Settings saves', t => {
+  const f = bookmarkBarTransactionFixture(t);
+  const other={url:'dexerion://newtab'};
+  const shellLike={sender:{mainFrame:other},senderFrame:other};
+  const childLike={...f.owner,senderFrame:{url:'dexerion://settings/'}};
+  f.invoke({searchEngine:'duckduckgo'});
+  f.invoke({showBookmarksBar:true, searchEngine:'bing'});
+  f.invoke({showBookmarksBar:false},shellLike);
+  f.invoke({showBookmarksBar:true},childLike);
+  f.invoke({uiZoom:5});
+  assert.deepEqual(f.requests.map(row=>row.strict),[false,false,false,false,true]);
+});

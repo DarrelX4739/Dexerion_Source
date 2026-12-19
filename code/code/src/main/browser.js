@@ -7921,7 +7921,11 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (patch.memoryCapMB !== undefined) change.memoryCapMB = clampCapMB(patch.memoryCapMB);
     if (patch.welcomeDaily !== undefined) change.welcomeDaily = Boolean(patch.welcomeDaily);
     if (patch.skin !== undefined && UI_SKINS.includes(String(patch.skin))) change.skin = String(patch.skin);
-    if (!profile.saveSettingsPatch(change, { requireFlush: Object.hasOwn(change, 'uiZoom') }))
+    // Only the explicit Settings switch owns this stronger acknowledgement.
+    const bookmarkBarSave = Object.keys(patch).length === 1 && Object.hasOwn(patch, 'showBookmarksBar') &&
+      typeof patch.showBookmarksBar === 'boolean' && e.senderFrame === e.sender?.mainFrame &&
+      /^dexerion:\/\/settings(?:[/?#]|$)/i.test(e.senderFrame?.url || '');
+    if (!profile.saveSettingsPatch(change, { requireFlush: Object.hasOwn(change, 'uiZoom') || bookmarkBarSave }))
       throw new Error('Could not save your settings.');
     if (previousSize !== S.settings.fontSize) void textSize.applyToTabs(windows, S.settings.fontSize);
     const paintTheme = S.settings.theme !== oldAppearance.theme || S.settings.accent !== oldAppearance.accent;
