@@ -2296,9 +2296,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (!last || !newTab(st.id, last.url, false)) return null;
     A.closedTabs = entries.slice(0, -1);
     saveAcc(st.accountId);
-    // Undo can arrive after the close snapshot, leaving the tab out of both stores.
-    if (S.settings.restoreSession !== false) persistSoon();
+    scheduleReopenedSession();
     return last;
+  }
+
+  function scheduleReopenedSession() {
+    // A reopen can arrive after the close snapshot, leaving the tab out of both stores.
+    if (S.settings.restoreSession !== false) persistSoon();
   }
 
   function splitPeer(st, id) {
@@ -5116,6 +5120,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
 
   const libraryPages=require('./library-pages').registerLibraryPages({
     ipcMain, chromeSender, getAccountMeta, profile, accData, writeJsonAtomic, workspaceTabs, newWindow, newTab,
+    scheduleReopenedSession,
   });
 
   function parityPage(e, host, alternateHost = null) {

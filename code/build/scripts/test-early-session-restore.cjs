@@ -999,6 +999,136 @@ test('failed or ineligible undo leaves the stack untouched and schedules no save
   assert.deepEqual(persisted, []);
 });
 
+function libraryReopenFixture({enabled=true, failConsume=false, rejectOpen=false}={}) {
+  const f=undoFixture({restoreSession:enabled}), st=f.st, X=st.tabs.get(st.active).url;
+  f.context.closeTab(st.id,st.active);
+  f.runTimers();
+  assert.equal(f.persisted.length,1);
+  assert.equal(f.persisted[0][0].tabs.some(tab=>tab.url===X),false);
+  let diskRecent=structuredClone(f.account.closedTabs);
+  const recentlyId=f.context.newTab(st.id,'dexerion://recently-closed',false);
+  const C=f.context, timers=new Map(), fired=[], writes=[], handlers=new Map();
+  let clock=0, timerId=0;
+  const senderFrame={url:'dexerion://recently-closed'}, event={senderFrame,sender:{mainFrame:senderFrame}};
+  st.win.webContents.send=()=>{};
+  f.account.history=[]; f.account.topSites={};
+  Object.assign(C,{
+    URL, ipcMain:{handle:(name,cb)=>handlers.set(name,cb)},
+    chromeSender:()=>({st,tab:recentlyId,internal:true}), writeJsonAtomic(){throw Error('unexpected raw file write');},
+    accountCache:new Map([[st.accountId,f.account]]), accountTimers:new Map(),
+    setTimeout(fn,delay){const id=++timerId;timers.set(id,{fn,when:clock+delay});return id;},
+    clearTimeout(id){timers.delete(id);},
+    tabSeq:100, resolveInput:value=>value,
+    createTabView(){
+      if (rejectOpen) throw Error('fixture could not create a view');
+      return {webContents:{loadURL(){return Promise.resolve();}},setVisible(){}};
+    },
+    sleepGuard:{invalidate(){}}, detachView(){}, layout(){}, closeSuggest(){}, closeOptionsMenu(){},
+    clearTabCredentials(){}, nowPlaying:{sync(){}}, profile:{
+      accountRegistryNeedsRecovery:false,
+      save(){f.persisted.push(JSON.parse(JSON.stringify(C.S.tabs.windows)));},
+      canReadClosedTabs(){return true;},
+      saveClosedTabs(id,rows){
+        assert.equal(id,st.accountId);
+        writes.push('closed');
+        if(failConsume)return false;
+        diskRecent=structuredClone(rows);return true;
+      },
+      saveAccountData(id,data,opts){
+        assert.equal(id,st.accountId);
+        writes.push(opts?.navigationOnly?'navigation':'full');
+        if(!opts?.navigationOnly && !failConsume)diskRecent=structuredClone(data.closedTabs);
+        return true;
+      },
+    },
+  });
+  vm.runInContext(between('  function newTab(', '  // Recreate a slept tab')+
+    between('  function saveAcc(', '  const cleanUaString')+
+    between('  function shouldRecord(', '  function pushClosed(')+
+    between("  const libraryPages=require('./library-pages').registerLibraryPages(", '  function parityPage('), C);
+  const row=f.account.closedTabs.at(-1);
+  assert.equal(row.url,X);
+  return {...f, X, fired, writes,
+    recent:()=>diskRecent.map(row=>row.url),
+    act:(action)=>handlers.get('dex:recently-closed-'+action)(event,row.id),
+    ordinaryNavigation(){
+      C.addHistory(st.id,{url:X,title:'Fictional page'}); C.trackTopSite(st.id,X);
+    },
+    drain(){
+      while(timers.size){
+        const [id,task]=[...timers].sort((a,b)=>a[1].when-b[1].when)[0];
+        timers.delete(id); clock=task.when; fired.push(clock); task.fn();
+      }
+    },
+    restoredContains(){
+      const durable=structuredClone(f.persisted.at(-1));
+      const restarted=fixture({savedWindows:durable,settings:{restoreSession:enabled}});
+      restarted.restore();
+      restarted.windows.forEach(loaded);
+      return [...restarted.windows.values()].some(w=>tabUrls(w).includes(X));
+    },
+  };
+}
+
+test('Recently Closed Library Reopen uses the same settled startup snapshot as keyboard Reopen',()=>{
+  for(const origin of ['library','keyboard']){
+    const f=libraryReopenFixture();
+    if(origin==='library')assert.equal(f.act('restore').ok,true);
+    else assert.equal(f.undo().url,f.X);
+    assert.equal(f.st.tabs.get(f.st.active).url,f.X);
+    assert.equal(f.persisted.length,1,'no immediate whole-session save');
+    assert.equal(f.restoredContains(),false,'no promise of a startup snapshot before the debounce');
+    f.ordinaryNavigation();
+    f.drain();
+    assert.deepEqual(f.fired,[400,800]);
+    assert.equal(f.persisted.length,2);
+    assert.deepEqual(f.recent(),[]);
+    assert.equal(f.restoredContains(),true);
+    assert.deepEqual(f.writes,origin==='library'?['closed','navigation','full']:['full','full']);
+  }
+});
+
+test('Recently Closed Library Reopen still schedules a snapshot after failed consumption and reports it honestly',()=>{
+  const f=libraryReopenFixture({failConsume:true});
+  const receipt=f.act('restore');
+  assert.equal(receipt.ok,false);
+  assert.equal(receipt.reason,'opened-not-consumed');
+  assert.equal(f.st.tabs.get(f.st.active).url,f.X);
+  assert.deepEqual(f.recent(),[f.X]);
+  f.drain();
+  assert.deepEqual(f.fired,[800]);
+  assert.equal(f.restoredContains(),true);
+  assert.deepEqual(f.recent(),[f.X]);
+});
+
+test('Recently Closed Library restores only admitted opens and respects disabled startup restore',()=>{
+  const off=libraryReopenFixture({enabled:false});
+  assert.equal(off.act('restore').ok,true);
+  assert.equal(off.st.tabs.get(off.st.active).url,off.X);
+  off.drain(); assert.deepEqual(off.fired,[]); assert.equal(off.persisted.length,1);
+  assert.deepEqual(off.recent(),[]); assert.equal(off.restoredContains(),false);
+
+  const reject=libraryReopenFixture({rejectOpen:true});
+  const failed=reject.act('restore');
+  assert.equal(failed.ok,false); assert.equal(failed.reason,'open-failed');
+  reject.drain(); assert.deepEqual(reject.fired,[]); assert.deepEqual(reject.recent(),[reject.X]);
+  assert.ok(!tabUrls(reject.st).includes(reject.X)); assert.deepEqual(reject.writes,[]);
+
+  const removed=libraryReopenFixture();
+  assert.equal(removed.act('remove').ok,true);
+  removed.drain(); assert.deepEqual(removed.fired,[]); assert.deepEqual(removed.recent(),[]);
+  assert.ok(!tabUrls(removed.st).includes(removed.X)); assert.deepEqual(removed.writes,['closed']);
+});
+
+test('Recently Closed Library automatic restore retains the existing normal quit flush control',()=>{
+  const f=libraryReopenFixture();
+  assert.equal(f.act('restore').ok,true);
+  assert.equal(f.restoredContains(),false);
+  f.persist(); // Same full live-session snapshot reached by the normal close/quit hook.
+  assert.deepEqual(f.recent(),[]);
+  assert.equal(f.restoredContains(),true);
+});
+
 // Independent WebContentsViews survive their BrowserWindow in Electron 44.
 // Model synchronous destruction too, so callbacks can re-enter the close path.
 function viewFixture() {

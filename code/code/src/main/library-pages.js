@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, accData, writeJsonAtomic, workspaceTabs, newWindow, newTab}) {
+function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, accData, writeJsonAtomic, workspaceTabs, newWindow, newTab, scheduleReopenedSession}) {
   const route = (e, name) => {
     const frame = e.senderFrame;
     if (!frame || frame !== e.sender.mainFrame) throw new Error('denied');
@@ -136,6 +136,7 @@ function registerLibraryPages({ipcMain, chromeSender, getAccountMeta, profile, a
     if(open) {
       try { if(!newTab(st.id,entry.url,false)) return {ok:false,reason:'open-failed'}; }
       catch { return {ok:false,reason:'open-failed'}; }
+      scheduleReopenedSession?.();
     }
     if (persist(remaining)) return {ok:true};
     return {ok:false,reason:open?'opened-not-consumed':'write-failed'};
