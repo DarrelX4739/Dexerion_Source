@@ -179,6 +179,7 @@ class ProfileStore {
     this.pendingSettingsHistoryClears = new Set();
     this._unreadableSessionFiles = new Set();
     this._unreadableSettings = false;
+    this._unreadableFocus = false;
     this._unreadableLogins = new Set();
     this.files = {
       settings: 'settings.json',
@@ -675,16 +676,19 @@ class ProfileStore {
     this._savedGraphicsMode = null;
     fs.mkdirSync(this.dir, { recursive: true });
     // Migrate the legacy schedule.json to focus.json once (data preserved).
+    let retryLegacyFocusCopy = false;
     try {
-      const legacy = path.join(this.dir, 'schedule.json');
-      if (fs.existsSync(legacy) && !fs.existsSync(this._path('focus'))) {
-        fs.copyFileSync(legacy, this._path('focus'));
+      const legacy = path.join(this.dir, 'schedule.json'), focus = this._path('focus');
+      if (fs.existsSync(legacy) && isMissingFile(focus)) {
+        try { fs.copyFileSync(legacy, focus, fs.constants.COPYFILE_EXCL); }
+        catch { retryLegacyFocusCopy = !isMissingFile(legacy); }
       }
     } catch {}
     // The session and its account registry form a pair. Never open tabs
     // with a guessed owner, or overwrite the original on an unrelated save.
     this._unreadableSessionFiles.clear();
     this._unreadableSettings = false;
+    this._unreadableFocus = false;
     this.data.settings = { ...DEFAULT_SETTINGS };
     this.data.accounts = [];
     this.data.defaultAccountId = 'default';
@@ -715,11 +719,15 @@ class ProfileStore {
           }
           continue;
         }
-        if (key === 'settings' || fs.existsSync(p)) {
+        if (key === 'settings' || key === 'focus' || fs.existsSync(p)) {
           let raw;
           try { raw = readJson(p); }
           catch (error) {
-            if (key === 'settings' && error.code === 'ENOENT' && isMissingFile(p)) continue;
+            if ((key === 'settings' || key === 'focus') && error.code === 'ENOENT' && isMissingFile(p)) {
+              // Do not let the GPU migration write defaults over a retryable legacy seed.
+              if (key === 'focus' && retryLegacyFocusCopy) this._unreadableFocus = true;
+              continue;
+            }
             throw error;
           }
           if (key === 'settings') {
@@ -743,6 +751,7 @@ class ProfileStore {
             }
           }
           else if (key === 'focus') {
+            if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid focus data');
             this.data.focus = {
               ...DEFAULT_FOCUS,
               ...raw,
@@ -760,6 +769,7 @@ class ProfileStore {
       } catch (e) {
         if (key === 'tabs' || key === 'accounts') this._unreadableSessionFiles.add(key);
         if (key === 'settings') this._unreadableSettings = true;
+        if (key === 'focus') this._unreadableFocus = true;
         console.warn('[dexerion] profile load failed for', key, e.message);
       }
     }
@@ -873,7 +883,8 @@ class ProfileStore {
     try {
       fs.mkdirSync(this.dir, { recursive: true });
       for (const key of Object.keys(this.files)) {
-        if (this._unreadableSessionFiles.has(key) || (key === 'settings' && this._unreadableSettings)) continue;
+        if (this._unreadableSessionFiles.has(key) || (key === 'settings' && this._unreadableSettings) ||
+            (key === 'focus' && this._unreadableFocus)) continue;
         const val = key === 'accounts'
           ? { accounts: this.data.accounts, defaultAccountId: this.data.defaultAccountId }
           : this.data[key];
@@ -885,6 +896,7 @@ class ProfileStore {
         recovery.push('Session recovery needed; kept ' + [...this._unreadableSessionFiles].map(k => this.files[k]).join(', ') + ' unchanged');
       }
       if (this._unreadableSettings) recovery.push('Settings recovery needed; kept settings.json unchanged');
+      if (this._unreadableFocus) recovery.push('Focus recovery needed; kept focus.json unchanged');
       this.lastError = recovery.join(' · ');
       return !recovery.length;
     } catch (e) {

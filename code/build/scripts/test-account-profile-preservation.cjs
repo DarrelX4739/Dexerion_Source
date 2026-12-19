@@ -204,6 +204,111 @@ test('an unreadable registry never opens or rewrites its session, even during GP
   assert.equal(profile.saveNow(), true, profile.lastError);
 });
 
+function focusMigrationFixture(t) {
+  const f = fixture(t);
+  const settings = path.join(f.root, 'settings.json');
+  const focus = path.join(f.root, 'focus.json');
+  const schedule = path.join(f.root, 'schedule.json');
+  fs.writeFileSync(settings, '{"gpuMode":"balanced","homepage":"about:blank"}');
+  fs.writeFileSync(path.join(f.root, 'accounts.json'), '{"accounts":[{"id":"default"}],"defaultAccountId":"default"}');
+  fs.writeFileSync(path.join(f.root, 'tabs.json'), '{"windows":[]}');
+  const preserved = {version:4,modes:[{id:'fixture-focus',name:'Study'}],config:{enabled:true},legacyValue:'keep'};
+  const raw = JSON.stringify(preserved) + '\n';
+  return { ...f, settings, focus, schedule, preserved, raw };
+}
+
+test('GPU migration preserves existing Focus bytes after a transient read failure', t => {
+  for (const code of ['EIO', 'ENOENT']) {
+    const {profile,reopen,focus,settings,raw,preserved,profileExports} = focusMigrationFixture(t);
+    fs.writeFileSync(focus, raw);
+    const read = fs.readFileSync;
+    let faults = 0;
+    const fail = t.mock.method(fs,'readFileSync',(file,...args)=>{
+      if (file === focus && faults === 0) {
+        faults++;
+        throw Object.assign(new Error('Fixture Focus read failed'), {code});
+      }
+      return read(file,...args);
+    });
+    try { profile.load(); }
+    finally { fail.mock.restore(); }
+    assert.equal(faults, 1);
+    assert.equal(profile.data.settings.gpuMode, 'adaptive');
+    assert.equal(JSON.parse(read(settings,'utf8')).gpuMode, 'adaptive');
+    assert.deepEqual(profile.data.focus, profileExports.DEFAULT_FOCUS);
+    assert.equal(read(focus,'utf8'), raw, code);
+    assert.equal(profile.saveNow(), false, 'Unrelated autosave must still preserve Focus');
+    assert.equal(read(focus,'utf8'), raw, code);
+    const fresh = reopen();
+    fresh.load();
+    assert.deepEqual(fresh.data.focus, preserved);
+    assert.equal(fresh.saveNow(), true);
+  }
+});
+
+test('GPU migration does not overwrite malformed existing Focus data', t => {
+  for (const raw of ['{"modes":', '[]']) {
+    const {profile,focus,schedule,settings,profileExports} = focusMigrationFixture(t);
+    fs.writeFileSync(focus, raw);
+    fs.writeFileSync(schedule, '{"modes":[{"id":"older-schedule"}]}');
+    profile.load();
+    assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode, 'adaptive');
+    assert.deepEqual(profile.data.focus, profileExports.DEFAULT_FOCUS);
+    assert.equal(fs.readFileSync(focus,'utf8'), raw);
+    assert.equal(profile.saveNow(), false);
+    assert.equal(fs.readFileSync(focus,'utf8'), raw);
+  }
+});
+
+test('GPU migration keeps readable Focus, legacy Schedule seeding and truly absent defaults', t => {
+  for (const source of ['focus','schedule','missing']) {
+    const {profile,focus,schedule,settings,raw,preserved,profileExports} = focusMigrationFixture(t);
+    if (source !== 'missing') fs.writeFileSync(source === 'focus' ? focus : schedule, raw);
+    profile.load();
+    const expected = source === 'missing' ? profileExports.DEFAULT_FOCUS : preserved;
+    assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode, 'adaptive');
+    assert.deepEqual(profile.data.focus, expected);
+    assert.deepEqual(JSON.parse(fs.readFileSync(focus,'utf8')), expected);
+    if (source === 'schedule') assert.equal(fs.readFileSync(schedule,'utf8'), raw);
+    assert.equal(profile.saveNow(), true);
+  }
+});
+
+test('GPU migration retries a transient legacy Schedule copy on the next load', t => {
+  for (const retryOn of ['same','fresh']) {
+    const {profile,reopen,focus,schedule,settings,raw,preserved,profileExports} = focusMigrationFixture(t);
+    fs.writeFileSync(schedule, raw);
+    const originalCopy = fs.copyFileSync;
+    let copies = 0;
+    const fail = t.mock.method(fs, 'copyFileSync', (source, target, ...args) => {
+      if (source === schedule && target === focus && ++copies === 1) {
+        throw Object.assign(new Error('Fixture Schedule copy failed'), {code:'EIO'});
+      }
+      return originalCopy(source, target, ...args);
+    });
+    try {
+      profile.load();
+      assert.equal(copies, 1);
+      assert.equal(JSON.parse(fs.readFileSync(settings,'utf8')).gpuMode, 'adaptive');
+      assert.deepEqual(profile.data.focus, profileExports.DEFAULT_FOCUS);
+      assert.equal(fs.existsSync(focus), false, retryOn);
+      assert.equal(profile.saveNow(), false);
+      assert.equal(fs.existsSync(focus), false);
+      assert.equal(fs.readFileSync(schedule,'utf8'), raw);
+
+      const recovering = retryOn === 'same' ? profile : reopen();
+      recovering.load();
+      assert.equal(copies, 2);
+      assert.deepEqual(recovering.data.focus, preserved);
+      assert.equal(fs.readFileSync(focus,'utf8'), raw);
+      assert.equal(recovering.saveNow(), true);
+      assert.equal(fs.readFileSync(schedule,'utf8'), raw);
+    } finally {
+      fail.mock.restore();
+    }
+  }
+});
+
 test('partial and malformed session files survive autosave and load again after repair', t => {
   const { profile, root } = fixture(t);
   const tabs = path.join(root, 'tabs.json');
