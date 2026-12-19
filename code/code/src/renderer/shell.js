@@ -1132,13 +1132,13 @@ function openGroupEditor(g) {
     await saveName();
     const members = ((S && S.tabs) || []).filter(t => t.groupId === g.id);
     for (const m of members) await window.dexerion.invoke('dex:tab-ungroup', m.id).catch(() => {});
-    closeGroupEditor();
+    if (p.isConnected) closeGroupEditor();
   };
   const cl = document.createElement('button'); cl.textContent = 'Close group'; cl.classList.add('danger');
   cl.onclick = async () => {
     await saveName();
     await window.dexerion.invoke('dex:group-close', g.id).catch(() => {});
-    closeGroupEditor();
+    if (p.isConnected) closeGroupEditor();
   };
   row.append(un, cl);
   p.append(nm, sw, row);

@@ -1347,3 +1347,67 @@ test('unchanged chrome inputs recover stale live labels and still update after a
   assert.deepEqual(labels.map(node => node.textContent), ['Main', 'Right pane', 'Beta — Dexerion', 'P']);
   assert.deepEqual(observers.map(observer => observer.takeRecords().length), [0, 1, 1, 0]);
 });
+
+for (const action of ['Ungroup','Close group']) for (const mode of ['same owner','newer draft','dismissed']) {
+  test('tab group completion: '+action+' / '+mode,{timeout:2000},async t=>{
+    const {w,doc,$,state,emit}=await shell(t);
+    const groupA='a-group',groupB='b-group';
+    state.groups=[{id:groupA,name:'Travel',color:'blue'},{id:groupB,name:'Personal',color:'green'}];
+    state.tabs[0].groupId=groupA;state.tabs[1].groupId=groupA;
+    state.tabs.push({id:'three',url:'https://third.invalid/',title:'Third',groupId:groupB},{id:'four',url:'https://fourth.invalid/',title:'Fourth',groupId:groupB});
+    emit('dex:state',state);
+    const first=Promise.withResolvers(), calls=[], original=w.dexerion.invoke;
+    w.dexerion.invoke=async (key,...args)=>{
+      if(!['dex:group-close','dex:tab-ungroup','dex:group-set'].includes(key))return original(key,...args);
+      calls.push([key,args[0]]);
+      if(key==='dex:group-set')return true;
+      if(key==='dex:group-close'){
+        assert.equal(args[0],groupA);
+        await first.promise;
+        state.tabs=state.tabs.filter(t=>t.groupId!==groupA);
+        state.active=state.tabs[0].id;
+      }else{
+        if(args[0]==='one')await first.promise;
+        delete state.tabs.find(t=>t.id===args[0]).groupId;
+      }
+      if(!state.tabs.some(t=>t.groupId===groupA))state.groups=state.groups.filter(g=>g.id!==groupA);
+      emit('dex:state',state); // Exact main handoff order: push authoritative membership before returning true.
+      return true;
+    };
+    const edit=id=>$('.gchip[data-group-id="'+id+'"]').dispatchEvent(new w.MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}));
+    edit(groupA);
+    [...doc.querySelectorAll('#gedit button')].find(b=>b.textContent===action).click();
+    await tick();
+    const expected=action==='Ungroup'?[['dex:tab-ungroup','one'],['dex:tab-ungroup','two']]:[['dex:group-close',groupA]];
+    assert.deepEqual(calls,expected.slice(0,1));
+    let current,input;
+    if(mode==='newer draft'){
+      edit(groupB);
+      current=$('#gedit');
+      input=current.querySelector('input');
+      assert.equal(input.value,'Personal');
+      await new Promise(resolve=>w.requestAnimationFrame(resolve));
+      assert.equal(doc.activeElement,input);
+      input.value='Personal draft';
+      input.dispatchEvent(new w.Event('input',{bubbles:true}));
+    }else if(mode==='dismissed'){
+      const oldInput=$('#gedit input');
+      oldInput.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      assert.equal($('#gedit'),null);
+      $('#omnibox').focus();
+    }
+    first.resolve(true);
+    await tick();
+    assert.deepEqual(calls,expected);
+    assert.deepEqual(state.tabs.map(t=>t.groupId||null),action==='Ungroup'?[null,null,groupB,groupB]:[groupB,groupB]);
+    assert.equal($('.gchip[data-group-id="'+groupB+'"] .gnm').textContent,'Personal','draft was not submitted');
+    if(mode!=='newer draft'){
+      assert.equal($('#gedit'),null);
+      if(mode==='dismissed')assert.equal(doc.activeElement,$('#omnibox'));
+      return;
+    }
+    assert.equal(Boolean($('#gedit') && $('#gedit')===current),true,'waiting '+action+' on Travel must not remove Personal editor');
+    assert.equal(input.value,'Personal draft');
+    assert.equal(doc.activeElement,input);
+  });
+}
