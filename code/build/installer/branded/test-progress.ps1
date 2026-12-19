@@ -192,21 +192,25 @@ internal static class ProgressTest
     {
         bool preview = mode == "preview";
         bool failure = mode == "blocked";
+        bool retry = mode == "retry";
         bool launchExpected = !preview && mode != "unchecked";
         bool isClosed = false;
-        int attempts = 0, returned = 0, ui = Thread.CurrentThread.ManagedThreadId;
+        int closeCount = 0, attempts = 0, gated = 0, returned = 0, ui = Thread.CurrentThread.ManagedThreadId;
         var release = new ManualResetEventSlim(false);
+        var retryRelease = retry ? new ManualResetEventSlim(false) : null;
         string fakeExe = Path.Combine(Path.GetTempPath(), "Not An Installed Browser.exe");
         var wizard = new Wizard(new SetupEngine(), preview, 0, null, executable =>
         {
             Require(executable == fakeExe, "Finish did not use the verified path");
             Require(Thread.CurrentThread.ManagedThreadId != ui, "Launch ran on the Wizard dispatcher");
             Require(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA, "Shell launch lacks its STA");
-            Interlocked.Increment(ref attempts);
+            int attempt = Interlocked.Increment(ref attempts);
             try
             {
-                Require(release.Wait(4000), "Dispatcher did not respond while launch was delayed");
-                if (failure) throw new Win32Exception(5);
+                var gate = retry && attempt != 1 ? retryRelease : release;
+                Require(gate.Wait(4000), "Dispatcher did not respond while launch was delayed");
+                Interlocked.Increment(ref gated);
+                if (failure || (retry && attempt == 1)) throw new Win32Exception(5);
             }
             finally { Interlocked.Increment(ref returned); }
         });
@@ -214,7 +218,7 @@ internal static class ProgressTest
         var stageType = wizardType.GetNestedType("Stage", BindingFlags.NonPublic);
         wizardType.GetField("installedExe", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(wizard, fakeExe);
         var win = wizard.Window;
-        win.Closed += delegate { isClosed = true; };
+        win.Closed += delegate { isClosed = true; closeCount++; };
         win.ShowInTaskbar = false;
         win.ShowActivated = false;
         win.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -240,11 +244,12 @@ internal static class ProgressTest
             Require(!isClosed && !button.IsEnabled && !launch.IsEnabled && status.Text.Contains("Opening"),
                 "The Wizard did not show an active launch handoff");
             click(); // Routed automation/key repeat may still raise another event.
+            if (retry) click();
             Pump(80); // This must succeed while the fake Shell callback remains blocked.
             Require(Volatile.Read(ref attempts) == 1, "Repeated Finish requested a second launch");
             if (mode == "close-pending") win.Close();
             release.Set();
-            if (!failure)
+            if (!failure && !retry)
             {
                 Until(() => isClosed && Volatile.Read(ref returned) == 1, "Successful Finish left Setup open");
                 if (mode == "close-pending") Pump(40);
@@ -253,12 +258,44 @@ internal static class ProgressTest
             Until(() => button.IsEnabled, "Launch error did not restore Finish");
             Require(!isClosed && launch.IsEnabled && launch.IsChecked == false && status.Text.Contains("couldn't"),
                 "Launch error hid the Start menu fallback or kept launch selected");
+            if (!retry)
+            {
+                click();
+                Require(isClosed && Volatile.Read(ref attempts) == 1, "Finishing after a launch error retried without consent");
+                return;
+            }
+
+            var stage = wizardType.GetField("stage", BindingFlags.Instance | BindingFlags.NonPublic);
+            var progress = wizardType.GetField("installProgress", BindingFlags.Instance | BindingFlags.NonPublic);
+            Action verifyReady = () => Require((string)button.Content == "_Finish" &&
+                Enum.GetName(stageType, stage.GetValue(wizard)) == "Ready" && progress.GetValue(wizard) == null,
+                "Launch retry returned to applying files");
+            verifyReady();
+            Require(Volatile.Read(ref gated) == 1 && Volatile.Read(ref returned) == 1,
+                "First launch did not pass its gate and fail as planned before retry");
+            launch.IsChecked = true;
             click();
-            Require(isClosed && Volatile.Read(ref attempts) == 1, "Finishing after a launch error retried without consent");
+            Until(() => Volatile.Read(ref attempts) == 2, "Explicit retry did not request a new launch");
+            Require(!isClosed && !button.IsEnabled && !launch.IsEnabled && status.Text.Contains("Opening"),
+                "Explicit retry did not own the pending launch");
+            click();
+            click();
+            Pump(80);
+            verifyReady();
+            Require(!isClosed && Volatile.Read(ref attempts) == 2 && Volatile.Read(ref returned) == 1,
+                "Pending retry closed early or requested another launch");
+            retryRelease.Set();
+            Until(() => isClosed && Volatile.Read(ref returned) == 2, "Successful retry left Setup open");
+            Pump(40);
+            verifyReady();
+            Require(Volatile.Read(ref gated) == 2, "Both deliberate launch attempts did not pass their gates");
+            Require(!win.IsVisible && closeCount == 1 && Volatile.Read(ref attempts) == 2,
+                "Late work reopened Setup, closed it twice, or requested another launch");
         }
         finally
         {
             release.Set();
+            if (retryRelease != null) retryRelease.Set();
             if (!isClosed) win.Close();
         }
     }
@@ -272,10 +309,10 @@ internal static class ProgressTest
         string screenshots = args.Length == 0 ? null : args[0];
         VerifyWpf(false, screenshots);
         VerifyWpf(true, screenshots);
-        foreach (var mode in new[] {"success", "unchecked", "blocked", "preview", "close-pending"})
+        foreach (var mode in new[] {"success", "unchecked", "blocked", "preview", "close-pending", "retry"})
             VerifyFinish(mode);
         app.Shutdown();
-        Console.WriteLine("PASS: payload bytes, SHA-256, whole-install timeline, native Setup and Update progress, and five Finish handoff cases");
+        Console.WriteLine("PASS: payload bytes, SHA-256, whole-install timeline, native Setup and Update progress, and six Finish handoff cases");
     }
 }
 "@ | Set-Content -LiteralPath $driver -Encoding utf8
