@@ -409,6 +409,144 @@ test('dismissing an in-flight download cancels the stalled stream and removes st
   assert.deepEqual(await fs.readdir(dir),[]);
 });
 
+test('consented update staging prunes only old owned folders after a clean startup', {timeout:8000}, async t => {
+  const dir = await tmp(t), cache = path.join(dir,'updater-cache');
+  const old = 'dexerion-update-a0B1c2', recent = 'dexerion-update-J1k2L3';
+  const unrelated = 'unrelated', regular = 'dexerion-update-Z9y8X7';
+  const installer = FILES['win32-x64'];
+  await fs.mkdir(cache);
+  for (const [name, bytes, hours] of [[old,'partial',48],[recent,'recent',1],[unrelated,'notes',48]]) {
+    const folder = path.join(cache,name);
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder,installer),bytes);
+    const time = new Date(Date.now() - hours * 3600000);
+    await fs.utimes(folder,time,time);
+  }
+  const regularPath = path.join(cache,regular), oldTime = new Date(Date.now()-48*3600000);
+  await fs.writeFile(regularPath,'other');
+  await fs.utimes(regularPath,oldTime,oldTime);
+  const all = [old,recent,unrelated,regular].sort(), kept = [recent,unrelated,regular].sort();
+  const names = async () => (await fs.readdir(cache)).sort();
+  const assertKept = async () => {
+    assert.equal(await fs.readFile(path.join(cache,recent,installer),'utf8'),'recent');
+    assert.equal(await fs.readFile(path.join(cache,unrelated,installer),'utf8'),'notes');
+    assert.equal(await fs.readFile(regularPath,'utf8'),'other');
+  };
+
+  const baseUrl = 'https://github.com/DarrelX4739/Dexerion_Source/releases';
+  const manifestUrl = baseUrl + '/latest/download/dexerion-update.json';
+  const assetUrl = baseUrl + '/download/' + manifest.tag + '/' + installer;
+  const upToDate = envelope({...manifest,build:info.build,source:info.source,tag:releaseTag(info.build,info.source)});
+  const activity = {manifest:0,prompt:0,asset:0,quit:0,launch:0,relaunch:0};
+  const started = deferred(), stop = new AbortController();
+  const fixtureSignal = AbortSignal.any([stop.signal,t.signal]);
+  let updateAvailable = false, consent = false, dismissed = false;
+  const fetchFixture = async (url, options) => {
+    fixtureSignal.throwIfAborted();
+    assert.equal(options.redirect,'manual');
+    if (url === manifestUrl) {
+      activity.manifest++;
+      return Response.json(updateAvailable ? fixture : upToDate);
+    }
+    assert.equal(url,assetUrl);
+    activity.asset++;
+    return new Response(new ReadableStream({
+      start(stream) { stream.enqueue(Buffer.from('e')); },
+      cancel() { dismissed = true; },
+    }));
+  };
+  const forbid = name => () => {
+    activity[name]++;
+    assert.fail('Unexpected updater lifecycle action: ' + name);
+  };
+  const app = Object.assign(new EventEmitter(), {
+    isPackaged:true, getPath(key){assert.equal(key,'userData'); return dir;},
+    quit:forbid('quit'), relaunch:forbid('relaunch'),
+  });
+  const win = {isDestroyed:()=>false};
+  const updater = createUpdater({app,profile:{data:{settings:{}}},info,platform:'win32-x64',
+    check:(current,os)=>checkRelease(current,os,fetchFixture),
+    download:(update,cache,_unused,options)=>{
+      fixtureSignal.throwIfAborted();
+      return downloadInstaller(update,cache,fetchFixture,options);
+    },
+    openPrompt:async parent=>{
+      fixtureSignal.throwIfAborted();
+      assert.equal(parent,win);
+      activity.prompt++;
+      return {consent:Promise.resolve(consent),signal:fixtureSignal,
+        progress(fraction){assert.equal(fraction,1/3); started.resolve();},
+        close:()=>assert.fail('An unverified transfer must never advance to handoff'),
+        error:()=>assert.fail('Cancellation must not be shown as a download error'),
+      };
+    },
+    launch:forbid('launch'), showRecovery:()=>assert.fail('Unexpected installer recovery'),
+  });
+
+  assert.deepEqual(await updater.checkAndOffer(win),{state:'current'});
+  assert.deepEqual(await names(),all);
+  updateAvailable = true;
+  assert.deepEqual(await updater.checkAndOffer(win),{state:'dismissed'});
+  assert.deepEqual(await names(),all);
+  assert.equal(await fs.readFile(path.join(cache,old,installer),'utf8'),'partial');
+  await assertKept();
+  assert.deepEqual(activity,{manifest:2,prompt:1,asset:0,quit:0,launch:0,relaunch:0});
+
+  consent = true;
+  const transferDeadline = setTimeout(()=>stop.abort(Error('Fixture transfer did not reach its checkpoints')),4500);
+  let rejectOnAbort;
+  const stopped = new Promise((_, reject)=>{
+    rejectOnAbort = ()=>reject(fixtureSignal.reason);
+    if (fixtureSignal.aborted) rejectOnAbort();
+    else fixtureSignal.addEventListener('abort',rejectOnAbort,{once:true});
+  });
+  // Observe an already-aborted test before launching or awaiting the transfer.
+  void stopped.catch(()=>{});
+  const within = operation => Promise.race([operation,stopped]);
+  const pending = Promise.resolve().then(()=>{
+    fixtureSignal.throwIfAborted();
+    return updater.checkAndOffer(win,true);
+  });
+  try {
+    const transferring = await within(Promise.race([started.promise.then(()=>true),pending.then(()=>false)]));
+    assert.equal(transferring,true,'The fresh transfer must remain incomplete');
+    const entries = await within(names()), added = entries.filter(name=>!kept.includes(name));
+    assert.equal(added.length,1);
+    assert.match(added[0],/^dexerion-update-[A-Za-z0-9]{6}$/);
+    assert.notEqual(added[0],old);
+    assert.deepEqual(entries,[...kept,added[0]].sort());
+    const payload = path.join(cache,added[0],installer);
+    const deadline = Date.now()+3000;
+    let written = false;
+    do {
+      fixtureSignal.throwIfAborted();
+      const st = await within(fs.stat(payload).catch(e=>{if(e.code!=='ENOENT') throw e; return null;}));
+      if (st?.size === 1) { written = true; break; }
+      await new Promise(resolve=>setTimeout(resolve,10));
+    } while (Date.now()<deadline);
+    assert.equal(written,true,'Wait for actual staged data, not just a progress callback');
+    assert.equal(updater.status().busy,true);
+  } finally {
+    clearTimeout(transferDeadline);
+    fixtureSignal.removeEventListener('abort',rejectOnAbort);
+    stop.abort();
+    const settled = pending.then(()=>true,()=>true);
+    let drainTimer;
+    try {
+      const limit = new Promise(resolve=>{drainTimer=setTimeout(()=>resolve(false),1200);});
+      assert.equal(await Promise.race([settled,limit]),true,'Aborted fixture transfer did not settle');
+    } finally {
+      clearTimeout(drainTimer);
+    }
+  }
+  assert.deepEqual(await pending,{state:'dismissed'});
+  assert.equal(dismissed,true);
+  assert.deepEqual(await names(),kept);
+  await assertKept();
+  assert.equal(updater.status().busy,false);
+  assert.deepEqual(activity,{manifest:3,prompt:2,asset:1,quit:0,launch:0,relaunch:0});
+});
+
 test('failed download retains only one update dialog until it is dismissed', async t => {
   let fetches = 0;
   const r = await controller(t, {failDownload:true, check:async () => {
