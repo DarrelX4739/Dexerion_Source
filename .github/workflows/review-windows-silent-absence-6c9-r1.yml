@@ -1,0 +1,177 @@
+name: Dexerion 6c9 Windows host absence only
+on:
+  push:
+    branches: [review/windows-silent-absence-6c9-r1]
+    paths: [.github/workflows/review-windows-silent-absence-6c9-r1.yml]
+permissions: {}
+concurrency:
+  group: review-windows-silent-absence-6c9-r1
+  cancel-in-progress: false
+jobs:
+  absence:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/windows-silent-absence-6c9-r1' &&
+      github.event.before == '6c9c60dec1a9465d3cfc9cb76221b6ab2e9e4b41' &&
+      github.event.after == github.sha &&
+      github.event.head_commit.id == github.sha &&
+      github.event.commits[0].id == github.sha && !github.event.commits[1] &&
+      github.event.head_commit.message == 'Review Windows silent Setup host absence only' &&
+      !github.event.created && !github.event.deleted && !github.event.forced &&
+      github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 3
+    env:
+      EXPECTED_REVIEW_HEAD: ${{ github.event.after }}
+      EXPECTED_REVIEW_BASE: ${{ github.event.before }}
+    steps:
+      - name: Inspect the known Windows installer targets without changing them
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $stage = 'scope'
+          function Require([bool]$Condition) {
+            if (!$Condition) { throw 'Absence gate did not pass.' }
+          }
+          function KeyAbsent([Microsoft.Win32.RegistryKey]$Root, [string]$Name) {
+            $key = $Root.OpenSubKey($Name, $false)
+            if ($null -ne $key) {
+              $key.Dispose()
+              throw 'Expected registry key absent.'
+            }
+          }
+          function ValueAbsent([Microsoft.Win32.RegistryKey]$Root, [string]$KeyName, [AllowEmptyString()][string]$Name) {
+            $key = $Root.OpenSubKey($KeyName, $false)
+            if ($null -eq $key) { return }
+            try { Require (-not ($key.GetValueNames() -contains $Name)) }
+            finally { $key.Dispose() }
+          }
+          function RequireLocalDirectory([string]$Path) {
+            Require ($Path -cmatch '^[A-Za-z]:\\[^\\]' -and $Path.Substring(2) -notmatch '[:\x00-\x1f]' -and $Path.Length -lt 230)
+            $full = [IO.Path]::GetFullPath($Path)
+            Require ([string]::Equals($full, $Path, [StringComparison]::OrdinalIgnoreCase))
+            $cursor = [IO.DirectoryInfo]::new($full)
+            while ($null -ne $cursor) {
+              $attr = [IO.File]::GetAttributes($cursor.FullName)
+              Require ((($attr -band [IO.FileAttributes]::Directory) -ne 0) -and (($attr -band [IO.FileAttributes]::ReparsePoint) -eq 0))
+              $cursor = $cursor.Parent
+            }
+            $vol = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($full))
+            Require ($vol.IsReady -and $vol.DriveType -eq [IO.DriveType]::Fixed -and $vol.DriveFormat -ceq 'NTFS')
+            return $full
+          }
+          function PathAbsent([string]$KnownParent, [string]$Leaf) {
+            Require ($Leaf -cmatch '^[A-Za-z0-9 ._-]+$' -and $Leaf -notin '.', '..' -and !$Leaf.EndsWith('.') -and !$Leaf.EndsWith(' '))
+            $path = [IO.Path]::Combine($KnownParent, $Leaf)
+            try {
+              $null = [IO.File]::GetAttributes($path)
+            } catch [IO.FileNotFoundException] {
+              return
+            }
+            throw 'Expected filesystem entry absent.'
+          }
+          try {
+            Require ($env:GITHUB_REPOSITORY -ceq 'DarrelX4739/Dexerion_Source' -and $env:GITHUB_EVENT_NAME -ceq 'push')
+            Require ($env:GITHUB_REF -ceq 'refs/heads/review/windows-silent-absence-6c9-r1' -and $env:GITHUB_RUN_ATTEMPT -ceq '1')
+            Require ($env:EXPECTED_REVIEW_BASE -ceq '6c9c60dec1a9465d3cfc9cb76221b6ab2e9e4b41')
+            Require ($env:EXPECTED_REVIEW_HEAD -cmatch '^[a-f0-9]{40}$' -and $env:GITHUB_SHA -ceq $env:EXPECTED_REVIEW_HEAD -and $env:GITHUB_SHA -cne $env:EXPECTED_REVIEW_BASE)
+            Write-Output 'DEX_WIN_SILENT_ABSENCE_SCOPE_OK'
+
+            $stage = 'host'
+            Require ($env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:RUNNER_OS -ceq 'Windows' -and $env:RUNNER_ARCH -ceq 'X64')
+            Require ([Environment]::Is64BitOperatingSystem -and [Environment]::Is64BitProcess)
+            $self = [Diagnostics.Process]::GetCurrentProcess()
+            try { Require ($self.SessionId -gt 0) }
+            finally { $self.Dispose() }
+            $temp = RequireLocalDirectory $env:RUNNER_TEMP
+            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            try {
+              $acl = Get-Acl -LiteralPath $temp
+              Require ($null -ne $identity.User -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Equals($identity.User))
+            } finally { $identity.Dispose() }
+            Write-Output 'DEX_WIN_SILENT_ABSENCE_HOST_OK'
+
+            $guid = 'd12edf57-1cbd-5f26-9cea-919bc05b446f'
+            $fixedKeys = @(
+              "Software\$guid",
+              "Software\Microsoft\Windows\CurrentVersion\Uninstall\$guid",
+              'Software\Microsoft\Windows\CurrentVersion\App Paths\Dexerion.exe',
+              'Software\Classes\DexerionHTML',
+              'Software\Classes\Dexerion HTML',
+              'Software\Clients\StartMenuInternet\Dexerion'
+            )
+            foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
+              foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
+                $stage = 'hive-view'
+                $root = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                try {
+                  $stage = 'existing-product-key'
+                  foreach ($keyName in $fixedKeys) { KeyAbsent $root $keyName }
+                  ValueAbsent $root 'Software\RegisteredApplications' 'Dexerion'
+                  foreach ($extension in '.html', '.htm', '.xhtml') {
+                    $stage = 'existing-association-product-slot'
+                    $classes = "Software\Classes\$extension"
+                    ValueAbsent $root "$classes\OpenWithProgids" 'Dexerion HTML'
+                    ValueAbsent $root "$classes\OpenWithProgids" 'DexerionHTML'
+                    if ($hive -eq [Microsoft.Win32.RegistryHive]::CurrentUser) {
+                      $stage = 'existing-association-default-slot'
+                      ValueAbsent $root $classes ''
+                    }
+                  }
+                  if ($hive -eq [Microsoft.Win32.RegistryHive]::CurrentUser) {
+                    $stage = 'user-program-files-registration'
+                    foreach ($folderKey in 'User Shell Folders', 'Shell Folders') {
+                      $folders = "Software\Microsoft\Windows\CurrentVersion\Explorer\$folderKey"
+                      ValueAbsent $root $folders '{5CD7AEE2-2219-4A67-B85D-6C9CE15660CB}'
+                    }
+                  }
+                } finally { $root.Dispose() }
+              }
+            }
+            Write-Output 'DEX_WIN_SILENT_ABSENCE_KNOWN_REGISTRY_SLOTS_OK'
+
+            $stage = 'known-directories'
+            $known = @{}
+            $names = 'DesktopDirectory', 'CommonDesktopDirectory', 'Programs', 'CommonPrograms',
+              'StartMenu', 'CommonStartMenu', 'ApplicationData', 'LocalApplicationData', 'ProgramFiles', 'ProgramFilesX86'
+            foreach ($name in $names) {
+              $f = [Enum]::Parse([Environment+SpecialFolder], $name)
+              $path = [Environment]::GetFolderPath($f, [Environment+SpecialFolderOption]::DoNotVerify)
+              $known[$name] = RequireLocalDirectory $path
+            }
+            foreach ($name in 'DesktopDirectory', 'CommonDesktopDirectory', 'Programs', 'CommonPrograms', 'StartMenu', 'CommonStartMenu') {
+              $stage = 'existing-shortcut-slot'
+              foreach ($leaf in 'Dexerion.lnk', 'Uninstall Dexerion.lnk', 'Dexerion') {
+                PathAbsent $known[$name] $leaf
+              }
+            }
+            foreach ($name in 'ApplicationData', 'LocalApplicationData', 'ProgramFiles', 'ProgramFilesX86') {
+              $stage = 'existing-profile-install-slot'
+              PathAbsent $known[$name] 'Dexerion'
+            }
+            $stage = 'conventional-user-program-files'
+            $local = $known['LocalApplicationData']
+            $userPrograms = [IO.Path]::Combine($local, 'Programs')
+            $havePrograms = $true
+            try { $null = [IO.File]::GetAttributes($userPrograms) }
+            catch [IO.FileNotFoundException] { $havePrograms = $false }
+            if ($havePrograms) {
+              $userPrograms = RequireLocalDirectory $userPrograms
+              $stage = 'existing-profile-install-slot'
+              PathAbsent $userPrograms 'Dexerion'
+            }
+            Write-Output 'DEX_WIN_SILENT_ABSENCE_KNOWN_PATH_SLOTS_OK'
+
+            $stage = 'existing-process-name'
+            $seen = @([Diagnostics.Process]::GetProcessesByName('Dexerion'))
+            try { Require ($seen.Length -eq 0) }
+            finally { foreach ($process in $seen) { $process.Dispose() } }
+            Write-Output 'DEX_WIN_SILENT_ABSENCE PASS windows-x64 known-slots-only'
+            exit 0
+          } catch {
+            Write-Output ('DEX_WIN_SILENT_ABSENCE HOLD stage=' + $stage)
+            exit 1
+          }
