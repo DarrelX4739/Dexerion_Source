@@ -11,7 +11,7 @@ const groups = [
   'release-brand.cjs local-clock.cjs whats-new.cjs updater.cjs updater-settings-dom.cjs installer-journey.cjs',
   'model-ownership.cjs newtab-model-result.cjs settings-model-result.cjs',
   'ai-read-tabs.cjs ai-agent-tab-scope.cjs ai-active-page-binding.cjs page-limit-saves.cjs dexi-native-intents.cjs dexi-conversation-turn.cjs dexi-live-harness.cjs dexi-close-tabs.cjs dexi-native-tasks.cjs dexi-pomodoro.cjs pomo-render.cjs ai-pdf-attachment.cjs first-chat-draft.cjs',
-  'draft-sleep.cjs adaptive-power.js power-benchmark-cleanup.cjs graphics-restart.cjs memory-sweep-fastpath.cjs resource-startup.cjs startup-barrier-evidence.cjs native-bookmark-restart.cjs first-live-paint.cjs snip-preview-retention.cjs snip-window.cjs text-size.cjs ui-zoom.cjs website-zoom.cjs',
+  'draft-sleep.cjs adaptive-power.js power-benchmark-cleanup.cjs matched-resource-evidence.cjs graphics-restart.cjs memory-sweep-fastpath.cjs resource-startup.cjs startup-barrier-evidence.cjs native-bookmark-restart.cjs first-live-paint.cjs snip-preview-retention.cjs snip-window.cjs text-size.cjs ui-zoom.cjs website-zoom.cjs',
   'artifact-menu-focus.cjs report-look.cjs report-text-undo.cjs site-editor.cjs newtab-tasks-live.cjs extension-compat.cjs lucide-shell.cjs zip-runtime.cjs packaged-footprint.cjs',
   'browser-parity.js browser-parity-pages.js first-no-document.js appearance.js onboarding.js preference-transactions.cjs',
   'workspaces.js tab-selection.js split-view.js reader-appearance.js json-view.js search-keywords.js',
