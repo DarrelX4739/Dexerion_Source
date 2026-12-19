@@ -107,15 +107,8 @@ async function prepareEdge(base, scenario, own) {
       await p.goto(base + '/animated', { waitUntil: 'domcontentloaded' });
       pages.push(p);
     }
-    if (scenario === 'background') {
-      // The active tab is static; the animated tabs stay in the background.
-      const quiet = await context.newPage();
-      await quiet.goto(base + '/static', { waitUntil: 'domcontentloaded' });
-      pages.push(quiet);
-      await quiet.bringToFront();
-    } else {
-      await first.bringToFront();
-    }
+    // Reuse the first fixture tab: static for background, animated for multitasking.
+    await first.bringToFront();
   }
 }
 
@@ -125,8 +118,13 @@ async function prepareDexerion(base, scenario, own) {
   const launched = await launchDexerion({ attempts: 1, gpu: 'adaptive', profile: dir });
   const { win, app } = launched;
   own(armCleanup(() => app.close(), dir));
+  const opened = [];
   const open = async (url, background) => {
-    await win.evaluate(({ u, b }) => window.dexerion.invoke('dex:new-tab', u, b), { u: url, b: background });
+    const id = await win.evaluate(({ u, b }) => window.dexerion.invoke('dex:new-tab', u, b), { u: url, b: background });
+    if (typeof id !== 'string' || !id || opened.some(tab => tab.id === id)) {
+      throw new Error('Dexerion did not open each workload tab.');
+    }
+    opened.push({ id, url });
   };
   const animated = scenario !== 'idle' && scenario !== 'background';
   if (scenario === 'background' || scenario === 'multitasking') {
@@ -136,14 +134,18 @@ async function prepareDexerion(base, scenario, own) {
   } else {
     await open(base + (animated ? '/animated' : '/static'), false);
   }
-  // Wait until the newly opened tabs have stopped loading.
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  // Qualify the intended fixture, not a count of incidental startup tabs.
+  for (let attempt = 1; attempt <= 40; attempt += 1) {
     const st = await win.evaluate(() => window.dexerion.invoke('dex:get-state'));
-    const tabs = (st && st.tabs) || [];
-    if (tabs.length >= (scenario === 'background' || scenario === 'multitasking' ? BG_TABS + 1 : 1)
-        && !tabs.some((t) => t.loading)) break;
-    await win.waitForTimeout(150);
+    const tabs = st?.tabs;
+    if (st?.active === opened[0].id && !st.tabFailure && Array.isArray(tabs) && opened.every(expected => {
+      const matches = tabs.filter(tab => tab?.id === expected.id);
+      return matches.length === 1 && matches[0].url === expected.url &&
+        matches[0].loading === false && matches[0].sleeping === false;
+    })) return;
+    if (attempt < 40) await win.waitForTimeout(150);
   }
+  throw new Error('Dexerion workload did not become ready.');
 }
 
 const SCENARIOS = ['idle', 'browsing', 'video', 'background', 'multitasking'];
