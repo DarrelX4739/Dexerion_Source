@@ -74,6 +74,76 @@ test('disabled saver still clears notices without any metrics', async () => {
 });
 
 
+test('turning Memory Saver off vetoes a pending pressure discard without blocking ordinary idle sleep', async () => {
+  const decisionStart = source.indexOf('  function sleepDecision(');
+  const decisionEnd = source.indexOf('  async function sleepSweep(', decisionStart);
+  assert.ok(decisionStart >= 0 && decisionEnd > decisionStart);
+  const { shouldSleepTab } = require('../../code/src/main/pomodoro');
+  const { createSleepGuard } = require('../../code/src/main/sleep-guard');
+  const guard = createSleepGuard();
+  const settings = { memorySaver: true };
+  const events = [];
+  const makeCandidate = (winId, accountId) => {
+    let answer;
+    const wc = {
+      mainFrame: { framesInSubtree: [{}] },
+      isDestroyed: () => false,
+      isLoadingMainFrame: () => false,
+      isCurrentlyAudible: () => false,
+      executeJavaScriptInIsolatedWorld(world) {
+        assert.equal(world, 999);
+        events.push(['probe', accountId]);
+        return new Promise(resolve => { answer = resolve; });
+      },
+      close() { events.push(['close', accountId]); },
+    };
+    const view = { webContents: wc };
+    const tab = { id: winId * 10, lastActive: 1, url: 'https://fixture.invalid/', view, sleeping: false };
+    const st = {
+      id: winId, accountId, active: winId * 10 + 1, tabs: new Map([[tab.id, tab]]),
+      win: { contentView: { removeChildView(owned) {
+        assert.equal(owned, view);
+        events.push(['detach', accountId]);
+      } } },
+    };
+    return { st, tab, view, reply: () => answer?.(true) };
+  };
+  const pressure = makeCandidate(1, 'personal');
+  const ordinary = makeCandidate(2, 'work');
+  const sleep = vm.runInNewContext(source.slice(presentStart, presentEnd) +
+    source.slice(decisionStart, decisionEnd) + '\nsleepTabNow;', {
+    windows: new Map([[1, pressure.st], [2, ordinary.st]]), S: { settings },
+    sleepGuard: guard, shouldSleepTab, Date: { now: () => 100000 },
+  });
+
+  const underPressure = sleep(pressure.st, pressure.tab, 60000, true);
+  try {
+    assert.deepEqual(events, [['probe', 'personal']]);
+    settings.memorySaver = false;
+  } finally {
+    pressure.reply();
+    await underPressure;
+  }
+  assert.equal(await underPressure, false);
+  assert.equal(pressure.tab.view, pressure.view);
+  assert.equal(pressure.tab.sleeping, false);
+  assert.deepEqual(events, [['probe', 'personal']]);
+
+  // The switch is browser-wide; the other account is not separately enabled.
+  // The ordinary idle path is independent of the over-cap policy.
+  const idle = sleep(ordinary.st, ordinary.tab, 60000);
+  try { assert.deepEqual(events, [['probe', 'personal'], ['probe', 'work']]); }
+  finally {
+    ordinary.reply();
+    await idle;
+  }
+  assert.equal(await idle, true);
+  assert.equal(ordinary.tab.view, null);
+  assert.equal(ordinary.tab.sleeping, true);
+  assert.equal(pressure.tab.view, pressure.view);
+  assert.deepEqual(events, [['probe', 'personal'], ['probe', 'work'], ['close', 'work'], ['detach', 'work']]);
+});
+
 test('split-view secondary tab remains protected from the memory sweep', async () => {
   const f = setup({ total: 2600, count: 3 });
   f.st.split = [1, 3];
