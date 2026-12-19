@@ -1,0 +1,141 @@
+name: Exact stock Windows WPF Finish fixture
+on:
+  push:
+    branches: [review/e-dev-stock-wpf-finish]
+    paths: [.github/workflows/review-e-dev-stock-wpf-finish.yml]
+permissions:
+  contents: read
+concurrency:
+  group: review-e-dev-stock-wpf-finish
+  cancel-in-progress: false
+jobs:
+  stock-fixture:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/review/e-dev-stock-wpf-finish' &&
+      github.event.deleted == false && github.event.forced == false &&
+      github.run_attempt == '1'
+    runs-on: windows-2025
+    timeout-minutes: 6
+    env:
+      SOURCE_SHA: 953c440c7992cd4904160db84c8ded5ad198e273
+      SOURCE_TREE: 3ed04df81145445e8d3fe0c5374d9b52cad5dabb
+      REVIEW_FILE: .github/workflows/review-e-dev-stock-wpf-finish.yml
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - name: Check out the admitted review commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: review-control
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check out exact stock fixture source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DarrelX4739/Dexerion_Source
+          ref: 953c440c7992cd4904160db84c8ded5ad198e273
+          path: verified-source
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Check scope and run stock synthetic WPF fixture
+        timeout-minutes: 4
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          function Demand($Condition) { if (!$Condition) { throw 'Guard rejected' } }
+          function Plain($Path, [bool]$Directory) {
+            $item = Get-Item -LiteralPath $Path -Force
+            Demand ($item.PSIsContainer -eq $Directory)
+            Demand (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)
+            return $item
+          }
+          function NoReparseTree($Directory) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $Directory -Force)) {
+              Demand (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0)
+              if ($item.PSIsContainer) { NoReparseTree $item.FullName }
+            }
+          }
+          $stage = 'scope'
+          $prevTemp = $env:TEMP
+          $prevTmp = $env:TMP
+          try {
+            Set-Location -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'review-control')
+            $parents = & git rev-list --parents -n 1 HEAD
+            Demand ($LASTEXITCODE -eq 0 -and $parents -ceq "$($env:GITHUB_SHA) $($env:SOURCE_SHA)")
+            $changes = @(& git diff --no-renames --name-status HEAD~1 HEAD)
+            Demand ($LASTEXITCODE -eq 0 -and $changes.Count -eq 1 -and $changes[0] -is [string] -and $changes[0] -ceq ('A' + [char]9 + $env:REVIEW_FILE))
+            $sourceDir = Join-Path $env:GITHUB_WORKSPACE 'verified-source'
+            Set-Location -LiteralPath $sourceDir
+            $head = & git rev-parse HEAD
+            Demand ($LASTEXITCODE -eq 0 -and $head -ceq $env:SOURCE_SHA)
+            $tree = & git rev-parse 'HEAD^{tree}'
+            Demand ($LASTEXITCODE -eq 0 -and $tree -ceq $env:SOURCE_TREE)
+            $pins = [ordered]@{
+              'code/build/installer/branded/test-progress.ps1' = '83bfac4d2b632b936f13084616fc73be8b5953ea'
+              'code/build/installer/branded/Setup.cs' = '379de120eec2f77fdb7aa1442aee61b23dcb56e6'
+              'code/build/installer/branded/SetupEngine.cs' = '2b4efb5dbcb88389fbc62b6675be0afc683c04a3'
+              'code/build/installer/branded/Setup.xaml' = '3eee0f50620791aa5fda7a681a49b28de18457da'
+              'code/code/assets/dexi-run-right.png' = '4ea4818f1f588dd14d2a44315d42d84ad721bebe'
+              'code/code/assets/logo.png' = '089bfcdcae32922aa16cde4c012e2aced0ddd7c9'
+            }
+            foreach ($p in $pins.Keys) {
+              $null = Plain $p $false
+              $actual = & git hash-object --no-filters -- $p
+              Demand ($LASTEXITCODE -eq 0 -and $actual -ceq $pins[$p])
+            }
+            $stage = 'host'
+            Demand ($PSVersionTable.PSEdition -ceq 'Desktop' -and [Environment]::Is64BitProcess)
+            $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+            $null = Plain (Join-Path $framework 'csc.exe') $false
+            foreach ($ref in @('PresentationFramework.dll','PresentationCore.dll','WindowsBase.dll','System.Xaml.dll','UIAutomationTypes.dll')) {
+              $candidate = Join-Path $framework $ref
+              if (!(Test-Path -LiteralPath $candidate)) { $candidate = Join-Path $framework ('WPF\' + $ref) }
+              $null = Plain $candidate $false
+            }
+            foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryHive]::LocalMachine)) {
+              $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,[Microsoft.Win32.RegistryView]::Registry64)
+              try {
+                $testKey = $key.OpenSubKey('Software\{84C877AA-0E05-4BD4-A75B-04364009C54A}', $false)
+                if ($null -ne $testKey) { $testKey.Dispose(); throw 'Fixture identity unexpectedly present' }
+              } finally { $key.Dispose() }
+            }
+            $tempParent = (Plain $env:RUNNER_TEMP $true).FullName
+            $requested = Join-Path $tempParent ('dex-wpf-stock-' + [Guid]::NewGuid().ToString('N'))
+            $made = New-Item -ItemType Directory -Path $requested
+            $owned = (Plain $made.FullName $true).FullName
+            Demand ($owned -ceq $requested -and @(Get-ChildItem -LiteralPath $owned -Force).Count -eq 0)
+            $env:TEMP = $owned
+            $env:TMP = $owned
+            Demand (([IO.Path]::GetTempPath().TrimEnd('\')) -ceq $owned)
+            $stage = 'stock-fixture'
+            $global:LASTEXITCODE = -1
+            $stock = Join-Path $sourceDir 'code/build/installer/branded/test-progress.ps1'
+            $records = @(& $stock 2>&1)
+            Demand ($LASTEXITCODE -eq 0)
+            $pass = 'PASS: payload bytes, SHA-256, whole-install timeline, native Setup and Update progress, and five Finish handoff cases'
+            Demand ($records.Count -eq 1 -and $records[0] -is [string] -and $records[0] -ceq $pass)
+            $stage = 'scope-after'
+            foreach ($p in $pins.Keys) {
+              $actual = & git hash-object --no-filters -- $p
+              Demand ($LASTEXITCODE -eq 0 -and $actual -ceq $pins[$p])
+            }
+            $stage = 'cleanup'
+            $env:TEMP = $prevTemp
+            $env:TMP = $prevTmp
+            $null = Plain $owned $true
+            NoReparseTree $owned
+            Remove-Item -LiteralPath $owned -Recurse -Force
+            Demand (!(Test-Path -LiteralPath $owned))
+            Write-Output $pass
+            Write-Output "DEX_STOCK_WPF PASS source=$($env:SOURCE_SHA) tree=$($env:SOURCE_TREE) review=$($env:GITHUB_SHA) fixture=synthetic clean=yes"
+          } catch {
+            Write-Output "DEX_STOCK_WPF HOLD stage=$stage"
+            exit 1
+          } finally {
+            $env:TEMP = $prevTemp
+            $env:TMP = $prevTmp
+          }
