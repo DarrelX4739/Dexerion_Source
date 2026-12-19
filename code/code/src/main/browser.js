@@ -8240,7 +8240,13 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     for (const [key, article] of readerPages) if (article.accountId === id) readerPages.delete(key);
     try { fs.rmSync(profile.accountDir(id), { recursive: true, force: true }); } catch {}
     try { fs.unlinkSync(path.join(profile.dir, 'avatar-' + id + '.png')); } catch {}
-    try { await sesFor(id).clearStorageData(); } catch {}
+    try {
+      // A never-opened account still has a persistent partition to clear.
+      // Do not initialize browsing, downloads or extensions just to remove it.
+      const retiringSession = accountSessions.get(id) ||
+        sessionModule.session.fromPartition('persist:dexacc-' + id);
+      await retiringSession.clearStorageData();
+    } catch {}
     accountSessions.delete(id);
     profile.saveSoon();
     broadcastState();

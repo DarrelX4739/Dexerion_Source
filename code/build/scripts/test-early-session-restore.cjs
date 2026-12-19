@@ -321,7 +321,7 @@ test('deleting an account removes its on-disk session and pending close-grace ro
     accountKeywords:new Map(), accountReaderAppearance:new Map(), accountDownloadRules:new Map(), accountSessions:new Map(),
     accountMediaPermissions, websiteZoom:{clearAccount:id=>clearedZoom.push(id)},
     fs:{rmSync(){},unlinkSync(){}}, path, profile:{dir:directory, accountDir:()=>directory, requireAccountRegistry(){},
-      saveSoon(){saved=JSON.parse(JSON.stringify(data));}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
+      saveSoon(){saved=JSON.parse(JSON.stringify(data));}}, sessionModule:{session:{fromPartition:()=>({clearStorageData:async()=>{}})}}, broadcastState(){},
   });
   vm.runInContext(between("  ipcMain.handle('dex:account-delete'", '  // ---------- password manager IPC'), context);
   assert.equal(await remove({},'retired'), true);
@@ -338,6 +338,76 @@ test('deleting an account removes its on-disk session and pending close-grace ro
   assert.equal(saved.defaultAccountId, 'default');
   assert.deepEqual(restore(saved.tabs.windows), [['default',saved.tabs.windows[0].tabs,true]]);
 });
+
+
+for (const scenario of ['cold', 'cold-clear-rejects', 'warm', 'unknown', 'unreadable']) {
+  test('account deletion avoids browsing session setup: ' + scenario, async () => {
+    const owned = 'retired', other = 'work';
+    const accounts = [{id:'default'}, {id:owned}, {id:other}];
+    const effects = [], memory = {defaultAccountId:owned, tabs:{windows:[]}};
+    const empty = () => new Map();
+    const cached = new Map(), warm = scenario === 'warm';
+    const storage = { async clearStorageData() {
+      effects.push(['clear', this]);
+      if (scenario === 'cold-clear-rejects') throw new Error('synthetic clear failure');
+      await new Promise(resolve => { finishClear = resolve; });
+    } };
+    const survivor = () => ({clearStorageData(){ effects.push(['wrong-clear']); }});
+    const defaultSession = survivor(), otherSession = survivor();
+    cached.set('default', defaultSession);
+    cached.set(other, otherSession);
+    if (warm) cached.set(owned, storage);
+    const windows = new Map();
+    if (warm) windows.set(1, {accountId:owned, win:{close(){ effects.push(['close']); }}});
+    windows.set(2, {accountId:other, win:{close(){ effects.push(['wrong-close']); }}});
+    let remove, finishClear;
+    const activeFactory = {fromPartition(key) { effects.push(['factory', key, this]); return storage; }};
+    const unexpected = () => { effects.push(['bootstrap']); };
+    const context = vm.createContext({
+      ipcMain:{handle(name, cb){ assert.equal(name, 'dex:account-delete'); remove = cb; }},
+      pendingStartup:null, needChrome(){}, listAccounts:()=>accounts, windows,
+      pendingRows:empty(), deferredRestoreRows:empty(), accountTimers:empty(), accountCache:empty(),
+      accountPopupBlocks:empty(), accountMediaPermissions:empty(), accountKeywords:empty(),
+      accountReaderAppearance:empty(), accountDownloadRules:empty(), readerPages:empty(),
+      websiteZoom:{clearAccount(){}}, S:memory, accountSessions:cached,
+      sessionModule:{session:activeFactory}, configureBrowserSession:unexpected,
+      protectBrowsingSession:unexpected, installInternalProtocol:unexpected, setupDownloadHandling:unexpected,
+      installBlockGuard:unexpected, extensions:{async addSession(){ unexpected(); }},
+      fs:{rmSync(){},unlinkSync(){}}, path,
+      profile:{dir:'/fixture', accountDir:()=>'/fixture/account',
+        requireAccountRegistry(){ if (scenario === 'unreadable') throw Error('unavailable'); },
+        saveSoon(){ effects.push(['save']); }},
+      broadcastState(){ effects.push(['broadcast']); },
+    });
+    vm.runInContext(between('  function sesFor(accountId)', '  function sessKey('), context);
+    vm.runInContext(between("  ipcMain.handle('dex:account-delete'", '  // ---------- password manager IPC'), context);
+    if (scenario === 'unknown' || scenario === 'unreadable') {
+      await assert.rejects(remove({}, scenario === 'unknown' ? 'unknown' : owned),
+        scenario === 'unknown' ? /unknown account/ : /unavailable/);
+      assert.deepEqual(effects, []);
+      assert.deepEqual(accounts.map(row => row.id), ['default', owned, other]);
+      assert.equal(memory.defaultAccountId, owned);
+    } else {
+      const deletion = remove({}, owned);
+      const beforeSave = warm ? [['close'], ['clear', storage]]
+        : [['factory', 'persist:dexacc-' + owned, activeFactory], ['clear', storage]];
+      // Always settle the mocked operation, even on a RED assertion.
+      try {
+        assert.deepEqual(effects, beforeSave);
+        assert.equal(effects[1][1], storage);
+        if (!warm) assert.equal(effects[0][2], activeFactory);
+      }
+      finally { finishClear?.(); await deletion; }
+      assert.equal(await deletion, true);
+      assert.deepEqual(effects, [...beforeSave, ['save'], ['broadcast']]);
+      assert.deepEqual(accounts.map(row => row.id), ['default', other]);
+      assert.equal(cached.has(owned), false);
+      assert.equal(memory.defaultAccountId, 'default');
+    }
+    assert.equal(cached.get('default'), defaultSession);
+    assert.equal(cached.get(other), otherSession);
+  });
+}
 
 test('simultaneous account creation cannot share a partition or write into a registry awaiting recovery', async () => {
   const accounts = [], touched = [];
@@ -711,7 +781,7 @@ function deletionHandler(f) {
     accountTimers:new Map(), accountCache:new Map(), accountPopupBlocks:new Map(),
     accountMediaPermissions:new Map(), accountKeywords:new Map(), accountReaderAppearance:new Map(),
     websiteZoom:{clearAccount(){}}, accountDownloadRules:new Map(), accountSessions:new Map(),
-    fs:{rmSync(){},unlinkSync(){}}, sesFor:()=>({clearStorageData:async()=>{}}), broadcastState(){},
+    fs:{rmSync(){},unlinkSync(){}}, sessionModule:{session:{fromPartition:()=>({clearStorageData:async()=>{}})}}, broadcastState(){},
   });
   Object.assign(ctx.profile, {
     dir:'/fixture', accountDir:()=>'/fixture/account', saveSoon(){},
