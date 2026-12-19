@@ -151,6 +151,8 @@ async function shell(t, railMode = 'expanded', gate = null, {listGate, tasks} = 
     return () => list.splice(list.indexOf(fn),1);
   };
   const emit = (key, ...values) => { for (const fn of listeners.get(key) || []) fn(...structuredClone(values)); };
+  // Focused caller-owned snapshot for observing this array's find predicates.
+  const emitOwnedState = snapshot => { for (const fn of listeners.get('dex:state') || []) fn(snapshot); };
   w.dexerion = {on,onRendererEvent:on,send:(...a) => calls.push(a),invoke:async (key,...args) => {
     calls.push([key,...args]);
     if (key === 'dex:get-state') {
@@ -184,7 +186,7 @@ async function shell(t, railMode = 'expanded', gate = null, {listGate, tasks} = 
   await tick();
   assert.deepEqual(errors, []);
   t.after(() => assert.deepEqual(errors, []));
-  return {w, doc, $, state, calls, emit, overlay};
+  return {w, doc, $, state, calls, emit, emitOwnedState, overlay};
 }
 
 test('a second legitimate Address shortcut may regain the field within the menu dedupe interval', async t => {
@@ -450,6 +452,128 @@ test('sidebar task submission is single-flight; errors and intervening edits pre
   assert.equal($('#tk-title').value,'');
   assert.equal($('#tk-date').value,'');
 });
+
+function observeActiveRailLookups(snapshot) {
+  let comparisons = 0;
+  Object.defineProperty(snapshot.tabs, 'find', { value(predicate, receiver) {
+    return Array.prototype.find.call(this, (tab, index, all) => {
+      comparisons++;
+      return predicate.call(receiver, tab, index, all);
+    });
+  } });
+  return () => comparisons;
+}
+
+for (const mode of ['expanded', 'compact']) {
+  test(`one active-record search per app snapshot (${mode})`, async t => {
+    const {doc, $, state, emitOwnedState} = await shell(t, mode);
+    state.tabs = Array.from({length:32}, (_, i) => ({
+      id:'tab-' + i, url:'https://example.test/' + i, title:'Tab ' + i, pinned:i === 31,
+    }));
+    state.active = 'tab-31';
+    const compare = active => {
+      const snapshot = structuredClone(state);
+      if (active === undefined) delete snapshot.active;
+      else snapshot.active = active;
+      const reads = observeActiveRailLookups(snapshot);
+      emitOwnedState(snapshot);
+      assert.equal($('#compact-pins').hidden, mode !== 'compact');
+      return reads();
+    };
+    const counts = [compare(state.active), compare('no-matching-tab'), compare(undefined)];
+    assert.equal(doc.title, 'Dexerion');
+    assert.equal($('#omnibox').value, '');
+    // Dexi's separate subscriber still owns one scan; the shell render owns only one.
+    assert.deepEqual(counts, [64,64,64], 'pin/shortcut and toolbar share one lookup even for no match');
+  });
+
+  test(`shared active record keeps live chrome and independent pin actions (${mode})`, async t => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    t.after(release);
+    const {w, doc, $, state, calls, emit, emitOwnedState} = await shell(t, mode, gate);
+    const address = $('#omnibox'), toggle = $('#compact-pin-toggle'), tray = $('#compact-pin-items');
+    const back = $('[data-nav=back]'), forward = $('[data-nav=forward]'), reload = $('[data-nav=reload]');
+    const star = url => [...doc.querySelectorAll('.starred-shortcut')].find(node => node.dataset.bookmarkUrl === url);
+    const [other, active] = state.tabs;
+    const alias = 'https://alias.example/';
+    active.sidebarBookmarkUrl = alias;
+    active.pinned = true;
+    active.canBack = true;
+    active.loading = true;
+    state.active = active.id;
+    state.starredShortcuts = {rows:[{url:active.url,title:'Pinned original'}, {url:alias,title:'Pinned alias'},
+      {url:'https://saved.example/',title:'Saved'}], more:false};
+    const published = structuredClone(state);
+    const reads = observeActiveRailLookups(published);
+    emitOwnedState(published);
+    assert.equal(doc.title, 'Beta — Dexerion');
+    assert.equal(address.value, active.url);
+    assert.equal(back.disabled, false);
+    assert.equal(forward.disabled, true);
+    assert.equal(reload.getAttribute('aria-label'), 'Stop loading');
+    assert.equal(star(active.url), undefined);
+    assert.equal(star(alias), undefined);
+    assert(star('https://saved.example/'));
+    if (mode === 'compact') {
+      assert.equal(toggle.getAttribute('aria-current'), 'page');
+      const beforeLayout = reads();
+      $('#tabstrip').dispatchEvent(new w.CustomEvent('dexerion:rail-layout',{detail:{expanded:false}}));
+      assert.equal(reads() - beforeLayout, 2, 'independent layout resolves against the latest owned snapshot');
+      toggle.focus();
+      toggle.click();
+      assert.equal(tray.hidden, false);
+      assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+      assert.deepEqual([...tray.querySelectorAll('.compact-pin-button')].map(node => node.getAttribute('aria-label')),
+        ['Open pinned tab: Beta', 'Open starred bookmark: Saved']);
+      tray.querySelector('[data-key="two"] .compact-pin-button').click();
+      assert.deepEqual(calls.at(-1), ['dex:activate-tab', active.id]);
+      assert.equal(tray.hidden, true);
+      assert.equal(doc.activeElement, toggle);
+    }
+
+    const beforeBookmark = reads();
+    emit('dex:menu', 'bookmark');
+    assert.deepEqual(structuredClone(calls.at(-1)), ['dex:bookmark-add',{
+      title:active.title,url:active.url, favicon:undefined,folder:'bar',
+    }]);
+    assert(reads() > beforeBookmark, 'the user command still resolves the current tab on demand');
+
+    address.focus();
+    address.value = 'Unsubmitted 日本 draft';
+    address.dispatchEvent(new w.CompositionEvent('compositionstart',{bubbles:true}));
+    address.dispatchEvent(new w.InputEvent('input',{bubbles:true,isComposing:true}));
+    address.setSelectionRange(2,6);
+    active.title = 'Beta now';
+    active.loading = false;
+    active.canForward = true;
+    const from = calls.length;
+    emit('dex:state', state);
+    assert.equal(doc.title, 'Beta now — Dexerion');
+    assert.equal(address.value, 'Unsubmitted 日本 draft');
+    assert.equal(doc.activeElement, address);
+    assert.deepEqual([address.selectionStart,address.selectionEnd], [2,6]);
+    assert.equal(forward.disabled, false);
+    assert.equal(reload.getAttribute('aria-label'), 'Reload page');
+    address.dispatchEvent(new w.CompositionEvent('compositionend',{bubbles:true}));
+
+    state.active = other.id;
+    other.title = 'Alpha latest';
+    emit('dex:state', state);
+    assert.equal(doc.title, 'Alpha latest — Dexerion');
+    assert.equal(address.value, other.url);
+    assert.equal(back.disabled, true);
+    assert.equal(forward.disabled, true);
+    assert(star(alias), 'an inactive pin must no longer hide its shortcut from the expanded shelf');
+    if (mode === 'compact') assert.equal(toggle.getAttribute('aria-current'), null);
+    release();
+    await tick();
+    assert.equal(doc.title, 'Alpha latest — Dexerion');
+    assert.equal(address.value, other.url);
+    assert(star(alias), 'delayed initial snapshot must not restore the old rail');
+    assert(!calls.slice(from).some(([topic]) => /^(dex:activate|dex:new-tab|dex:tab-pin)/.test(topic)));
+  });
+}
 
 test('pinned rows and bookmarks share the rail without duplicate URLs or unsolicited tab creation', async t => {
   const {w,doc,$,state,calls,emit}=await shell(t);

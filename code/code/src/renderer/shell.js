@@ -193,12 +193,14 @@ function render(s, acceptTasks = false) {
   // The design-preview query wins; otherwise follow the saved Theme setting.
   applySkin(SKIN || (s.ui && s.ui.skin) || '');
   reconcileTabSelection(s);
-  updateCompactPins(s);
+  // Resolve the active record once for this snapshot, never across snapshots.
+  const act = findActiveTab(s) ?? null;
+  updateCompactPins(s, act);
   updateTabRail(s);
   restoreCompactUnpinFocus(s);
-  updateStarredShortcuts(s);
+  updateStarredShortcuts(s, act);
   updateTabFailure(s.tabFailure, s.navigationWaiting);
-  updateChromeRest(s);
+  updateChromeRest(s, act);
   updateTimer(s);
   // Local drag/group repaints reuse S, which can predate a task push.
   if (acceptTasks) updateTasks(s.tasks);
@@ -468,7 +470,7 @@ $('#tabstrip').addEventListener('keydown', e => {
 const tabsEl = $('#tabs');
 const railPins = $('#rail-pins');
 const railActivePin = $('#rail-active-pin');
-const activePinnedTab = s => s.tabs.find(t => t.id === s.active && t.pinned);
+const findActiveTab = s => s.tabs.find(t => t.id === s.active);
 const railStars = $('#rail-stars');
 
 function buildTabs(s) {
@@ -535,8 +537,8 @@ function revealKeyboardPin(control) {
 let pinPointer = null;
 const keyboardStarredActivations = new WeakSet();
 let lastStarredRows = [], lastStarredMore = false;
-function updateStarredShortcuts(s) {
-  const pinned = activePinnedTab(s);
+function updateStarredShortcuts(s, act) {
+  const pinned = act?.pinned ? act : null;
   const shortcuts = s.starredShortcuts;
   const rows = (shortcuts?.rows || []).filter(row => row.url !== pinned?.url && row.url !== pinned?.sidebarBookmarkUrl);
   const more = Boolean(shortcuts?.more);
@@ -699,14 +701,16 @@ function paintCompactPinEntries(s) {
       || compactPinToggle).focus({preventScroll:true});
   }
 }
-function updateCompactPins(s) {
+function updateCompactPins(s, act) {
   const compact = tabsEl.parentElement.classList.contains('rail-collapsed');
   if (compact && pinPointer?.shortcut) pinPointer = null;
   const saved = s.starredShortcuts;
   const hidden = !compact || !(saved?.rows?.length || saved?.more || s.tabs.some(tab => tab.pinned));
   if (hidden) { compactPins.hidden = true; closeCompactPins(); return; }
   compactPins.hidden = false;
-  const current = activePinnedTab(s);
+  // An independent layout event has no resolved record; null means checked.
+  const candidate = act === undefined ? findActiveTab(s) : act;
+  const current = candidate?.pinned ? candidate : null;
   const favorite = current && saved?.rows?.find(row => row.url === current.url || row.url === current.sidebarBookmarkUrl);
   const slot = current && {kind:'pin', key:current.id, title:current.title || current.url || 'New Tab',
     favicon:cachedCompactIcon(current.favicon, favorite?.favicon)};
@@ -1171,8 +1175,7 @@ function closeGroupEditor(restoreFocus = false) {
   tabRailController?.setGroupEditor(false);
 }
 
-function updateChromeRest(s) {
-  const act = s.tabs.find(t => t.id === s.active);
+function updateChromeRest(s, act) {
   // Preview windows name their direction in the title bar, so four of them are
   // tellable apart in the taskbar (the active tab still follows the dot).
   const nextTitle = SKIN
