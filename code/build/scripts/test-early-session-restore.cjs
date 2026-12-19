@@ -1207,3 +1207,55 @@ for(const [label,scenario,written,restored] of [
     if(urls.length===2)assert.equal(JSON.parse(memory.raw('tabs.json')).windows[0].tabs[0].pinned,true);
   }
 });
+
+for (const settled of [true,false]) test('Unpin opens one regular tab after ' + (settled ? 'settled save' : 'normal close'), () => {
+  const app={getPath:key=>key==='userData'?restartRoot:'/fictional-downloads'};
+  const memory=restartMemoryStore(true), profile=restartProfile(app,memory);
+  const f=fixture({profileStore:profile});
+  const original='https://pinned.fixture/start', visited='https://pinned.fixture/current';
+  const peer='https://other.fixture/current';
+  const row=restartRow(visited,'personal',true);
+  row.tabs.push({url:peer,title:'Regular peer',workspaceId:'main'});
+  const state=f.open(row);
+  loaded(state);
+  const id=state.active, tab=state.tabs.get(id);
+  tab.sidebarBookmarkUrl=original;
+  const account={bookmarks:{roots:{bar:[],other:[{id:'bookmark',url:original}]},tabFolders:[]}};
+  Object.assign(f.context,{parity:{webUrl:raw=>new URL(raw).protocol==='https:'},
+    accData:()=>account,publishBookmarks(){}});
+  vm.runInContext(restartSource(source,'  let persistTimer = null;', '  // Hang fix: resize')+
+    restartSource(source,'  function setTabPinned(', "  ipcMain.handle('dex:tab-pin'")+
+    restartSource(source,'  function saveBookmarkChanges(', '  function bookmarkAllTabs('),f.context);
+  f.persist();
+  assert.equal(JSON.parse(memory.raw('tabs.json')).windows[0].tabs[0].pinned,true);
+  assert.equal(f.context.setTabPinned(state,id,false),true);
+  assert.equal(state.tabs.get(id),tab);
+  assert.equal(state.active,id);
+  assert.equal(state.order.filter(value=>value===id).length,1);
+  assert.equal(state.tabs.size,2);
+  if (settled) f.runTimers();
+  else state.win.close(); // Deliberately leave the debounce pending; this is not a crash.
+  const {windows}=JSON.parse(memory.raw('tabs.json'));
+  assert.equal(windows.length,1);
+  const savedRow=windows[0];
+  assert.equal(savedRow.accountId,'personal');
+  assert.equal(savedRow.activeWorkspace,'main');
+  assert.deepEqual(savedRow.tabs.map(t=>t.url),[visited,peer]);
+  assert.equal(Object.hasOwn(savedRow.tabs[0],'pinned'),false);
+  assert.equal(Object.hasOwn(savedRow.tabs[0],'sidebarBookmarkUrl'),false);
+  assert.equal(savedRow.tabs[savedRow.activeIndex].url,visited);
+  const {roots}=JSON.parse(memory.raw('Accounts/personal/bookmarks.json'));
+  assert.deepEqual(roots.other,[{id:'bookmark',url:original,hideFromPinnedSection:true}]);
+  const fresh=fixture({profileStore:restartProfile(app,memory)});
+  fresh.restore();
+  assert.equal(fresh.windows.size,1);
+  const reopened=[...fresh.windows.values()][0];
+  loaded(reopened);
+  // Tab IDs are runtime-only; after reload compare account, workspace and the one URL.
+  assert.equal(reopened.accountId,'personal');
+  assert.deepEqual(tabUrls(reopened),[visited,peer]);
+  const active=reopened.tabs.get(reopened.active);
+  assert.equal(active.url,visited);
+  assert.equal(active.workspaceId,'main');
+  assert.equal(active.pinned,false);
+});
