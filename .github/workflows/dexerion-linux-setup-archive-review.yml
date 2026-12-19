@@ -1,0 +1,276 @@
+name: Dexerion 2ce9272 Linux Setup archive custody
+on:
+  push:
+    branches: [review/linux-setup-archive-2ce9272-r3]
+    paths:
+      - '.github/workflows/dexerion-linux-setup-archive-review.yml'
+      - 'experiments/linux-setup-archive-review/verify.py'
+permissions:
+  contents: read
+jobs:
+  linux-wrapper-identity:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/linux-setup-archive-2ce9272-r3' &&
+      github.event_name == 'push' && !github.event.created &&
+      !github.event.deleted && !github.event.forced && github.run_attempt == 1 &&
+      github.event.before == '2ce9272c2686bb5469e3cdff436c53963dd9d02b'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      DEX_SOURCE: '2ce9272c2686bb5469e3cdff436c53963dd9d02b'
+      DEX_TREE: '6e4e005bbc7d4c2df4bd84acbb9aac80835450b5'
+      DEX_BASELINE: '3c3edce537a63d6f38af2156904e7dcb32382aea'
+      DEX_BASELINE_TREE: '55e653b05785151aa19d34a897ff00a367737e00'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          path: review
+      - name: Admit only the exact review commit shape
+        working-directory: review
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$DEX_SOURCE" ]]
+          [[ "$(git show -s --format=%s HEAD)" == 'Review exact Linux Setup archive custody only' ]]
+          actual="$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r HEAD | LC_ALL=C sort)"
+          expected="$(printf '%s\n' .github/workflows/dexerion-linux-setup-archive-review.yml experiments/linux-setup-archive-review/verify.py)"
+          [[ "$actual" == "$expected" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          printf '%s  %s\n' a3113174af8774abfa5ffd0f0462eca91d11613970f8586a1f1f3ead9033f556 experiments/linux-setup-archive-review/verify.py | sha256sum --check --status
+          /usr/bin/python3 -I -B experiments/linux-setup-archive-review/verify.py --self-test
+          echo 'DEX_LINUX_ARCHIVE_SCOPE_OK'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '2ce9272c2686bb5469e3cdff436c53963dd9d02b'
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '3c3edce537a63d6f38af2156904e7dcb32382aea'
+          persist-credentials: false
+          path: baseline
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Build one exact app payload and inspect both wrappers as data
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=host
+          scope=''
+          done_receipt=false
+          finish() {
+            local rc=$?
+            trap - EXIT
+            if [[ -n "$scope" ]]; then
+              if ! rm -rf -- "$scope"; then rc=1; stage=cleanup; fi
+            fi
+            if [[ "$rc" == 0 && "$done_receipt" == true ]]; then
+              echo 'DEX_LINUX_ARCHIVE_TERMINAL PASS 2ce9272c2686bb5469e3cdff436c53963dd9d02b linux-x64 archive-only'
+            else
+              printf 'DEX_LINUX_ARCHIVE_TERMINAL HOLD stage=%s archive-only\n' "$stage"
+              rc=1
+            fi
+            exit "$rc"
+          }
+          trap finish EXIT
+
+          candidate="$GITHUB_WORKSPACE/candidate"
+          baseline="$GITHUB_WORKSPACE/baseline"
+          verifier="$GITHUB_WORKSPACE/review/experiments/linux-setup-archive-review/verify.py"
+          node_path="$(realpath -e -- "$(command -v node)")"
+          [[ "$node_path" == /opt/hostedtoolcache/node/24.24.0/x64/bin/node ]]
+          node_bin="${node_path%/*}"
+          [[ "$("$node_path" -p 'process.version+" "+process.platform+" "+process.arch')" == 'v24.24.0 linux x64' ]]
+          [[ "$("$node_bin/npm" --version)" == 11.21.3 ]]
+          [[ "$(realpath -e -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" && -d "$RUNNER_TEMP" && -O "$RUNNER_TEMP" ]]
+          scope="$(mktemp -d -- "$RUNNER_TEMP/dex-linux-2ce9272.XXXXXXXX")"
+          mkdir -m 700 "$scope/home" "$scope/tmp" "$scope/cache" "$scope/conf" "$scope/data" "$scope/npm" "$scope/builder"
+          # Distinct owned npm config files: npm rejects a duplicate source path.
+          (set -o noclobber; : > "$scope/conf/user.npmrc"; : > "$scope/conf/global.npmrc")
+          [[ -f "$scope/conf/user.npmrc" && ! -L "$scope/conf/user.npmrc" && ! -s "$scope/conf/user.npmrc" ]]
+          [[ -f "$scope/conf/global.npmrc" && ! -L "$scope/conf/global.npmrc" && ! -s "$scope/conf/global.npmrc" ]]
+          # Fresh process environment: no runner credentials, tokens, proxies, mirrors,
+          # loaders, npm platform/registry overrides, alternate tools, TLS or checksum bypass.
+          clean=(env -i "PATH=$node_bin:/usr/bin:/bin" LANG=C LC_ALL=C
+            "HOME=$scope/home" "TMPDIR=$scope/tmp" "XDG_CACHE_HOME=$scope/cache"
+            "XDG_CONFIG_HOME=$scope/conf" "XDG_DATA_HOME=$scope/data"
+            "npm_config_cache=$scope/npm" "npm_config_userconfig=$scope/conf/user.npmrc" "npm_config_globalconfig=$scope/conf/global.npmrc"
+            "npm_config_registry=https://registry.npmjs.org/" "npm_config_ignore_scripts=true"
+            "ELECTRON_BUILDER_CACHE=$scope/builder" CSC_IDENTITY_AUTO_DISCOVERY=false)
+
+          stage=inputs
+          [[ "$(git -C "$candidate" rev-parse HEAD)" == "$DEX_SOURCE" && "$(git -C "$candidate" rev-parse 'HEAD^{tree}')" == "$DEX_TREE" ]]
+          [[ "$(git -C "$baseline" rev-parse HEAD)" == "$DEX_BASELINE" && "$(git -C "$baseline" rev-parse 'HEAD^{tree}')" == "$DEX_BASELINE_TREE" ]]
+          for root in "$candidate" "$baseline"; do
+            [[ -z "$(git -C "$root" status --porcelain --untracked-files=all)" ]]
+            [[ "$(git -C "$root" rev-parse HEAD:.github/packaging/linux-installer/build.cjs)" == 8b27505ca649a4ba9386388472aca30614470867 ]]
+            [[ "$(git -C "$root" rev-parse HEAD:.github/packaging/linux-installer/extractor.sh)" == 59edca898aa26d59ccf1d2ad87436b9ba59fc78f ]]
+          done
+          [[ "$(git -C "$candidate" rev-parse HEAD:code/build/package-lock.json)" == 3f130b1ee21f828ec8dcc33bc22d7527b69b5e27 ]]
+          [[ "$(git -C "$candidate" rev-parse HEAD:code/build/package.json)" == c25db7527e555b1511ee08a48367397223a99d80 ]]
+          [[ "$(git -C "$candidate" rev-parse HEAD:code/build/electron-builder.json)" == e41bcdd84f205d4368957a2605b71df3e604bbc8 ]]
+          [[ "$(git -C "$candidate" rev-parse HEAD:.github/packaging/after-pack.cjs)" == 2a7e8bac244a4d4ef6c1474a61874deb95ca1a77 ]]
+          [[ "$(git -C "$candidate" rev-parse HEAD:.github/packaging/linux-installer/view.js)" == f40b40960d1bb37dc6511e24b36aab7edd7a21b4 ]]
+          cd "$candidate/code/build"
+          sha_e=0852ee34438a1f9590e1cd9641dcd7e81073f480eb540bb1f192838916e5fcde
+          zip_e=electron-v44.11.6-linux-x64.zip
+          sha_7=d151bb44b2a9d9bfc52813ce4cac042916394a0ab8a56bd5d221a5dc9ef8d5d7
+          zip_7="$scope/builder/7zip@1.0.0/7zip-linux-x64.tar.gz"
+          sha_m=d12ff7eb8f1d1ec4652ca5237a7fbdca33acc0c758045636feca62dc6ecb8ec4
+          zip_m="$scope/builder/appimage-12.0.1/appimage-12.0.1.7z"
+
+          stage=deps-lock
+          "${clean[@]}" "$node_path" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { packages } = require('./package-lock.json');
+          assert.deepEqual(packages[''].dependencies, { 'adm-zip': '0.6.1' });
+          for (const entry of Object.values(packages)) {
+            if (entry.resolved) {
+              const u = new URL(entry.resolved);
+              assert.equal(u.origin, 'https://registry.npmjs.org');
+              assert(!u.username && !u.password && !u.hash && !u.search);
+              assert.match(entry.integrity, /^sha(?:512|256|1)-[A-Za-z0-9+/]+=*$/);
+            } else assert(!entry.link);
+          }
+          NODE
+          stage=deps-ci
+          if ! "${clean[@]}" "$node_bin/npm" ci --ignore-scripts --include=dev --no-audit --no-fund >"$scope/npm.log" 2>&1; then exit 1; fi
+          stage=deps-bind
+          "${clean[@]}" "$node_path" - "$zip_e" "$sha_e" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { createRequire } = require('node:module');
+          const req = createRequire(require.resolve('app-builder-lib/package.json'));
+          assert.equal(require('electron/package.json').version, '44.11.6');
+          assert.equal(require('electron-builder/package.json').version, '26.15.3');
+          assert.equal(require('app-builder-lib/package.json').version, '26.15.3');
+          assert.equal(req('@electron/get/package.json').version, '3.1.0');
+          assert.equal(require('electron/checksums.json')[process.argv[2]], process.argv[3]);
+          NODE
+          echo 'DEX_LINUX_ARCHIVE_DEPENDENCIES_OK'
+
+          stage=tools
+          # Read and verify official compression tools before calling the builder CLI.
+          if ! "${clean[@]}" "$node_path" <<'NODE' >"$scope/7za.path" 2>"$scope/7za.log"
+          require('app-builder-lib/out/toolsets/7zip').getPath7za().then(
+            path => console.log(path), () => { process.exitCode = 1; }
+          );
+          NODE
+          then exit 1; fi
+          # Toolset may write diagnostics to stdout; choose only the precise final
+          # owned path shape, then independently match actual executable to archive.
+          seven="$(tail -n 1 "$scope/7za.path")"
+          [[ "$seven" == "$scope/builder/7zip@1.0.0/7zip-linux-x64-"*/bin/7za ]]
+          [[ -f "$seven" && ! -L "$seven" && -x "$seven" && "$(realpath -e -- "$seven")" == "$seven" ]]
+          printf '%s  %s\n' "$sha_7" "$zip_7" | sha256sum --check --status
+          /usr/bin/python3 -I -B - "$zip_7" "$seven" <<'PY'
+          import hashlib, os, re, sys, tarfile
+          arc, exe = sys.argv[1:]
+          assert os.path.getsize(arc) <= 8*1024*1024
+          with tarfile.open(arc, 'r:gz') as tf:
+              hits = [m for m in tf if re.fullmatch(r'[A-Za-z0-9_.+-]+/bin/7za', m.name)]
+              assert len(hits) == 1 and hits[0].isreg() and 20 <= hits[0].size <= 8*1024*1024
+              item = tf.extractfile(hits[0]).read()
+          assert item[:6] == b'\x7fELF\x02\x01' and item[18:20] == b'\x3e\x00'
+          with open(exe, 'rb') as f:
+              h = hashlib.sha256()
+              for part in iter(lambda: f.read(1024*1024), b''): h.update(part)
+              assert hashlib.sha256(item).digest() == h.digest()
+          PY
+          if ! "${clean[@]}" "$node_path" <<'NODE' >"$scope/mksquashfs.path" 2>"$scope/mksquashfs.log"
+          require('app-builder-lib/out/toolsets/linux').getAppImageTools('0.0.0', require('builder-util').Arch.x64).then(
+            tools => console.log(tools.mksquashfs), () => { process.exitCode = 1; }
+          );
+          NODE
+          then exit 1; fi
+          squash="$(tail -n 1 "$scope/mksquashfs.path")"
+          [[ "$squash" == "$scope/builder/appimage-12.0.1/appimage-12.0.1-"*/linux-x64/mksquashfs ]]
+          [[ -f "$squash" && ! -L "$squash" && -x "$squash" && "$(realpath -e -- "$squash")" == "$squash" ]]
+          printf '%s  %s\n' "$sha_m" "$zip_m" | sha256sum --check --status
+          if ! "${clean[@]}" "$seven" x -so -bd "$zip_m" linux-x64/mksquashfs >"$scope/check-mksquashfs.bin" 2>"$scope/check-mksquashfs.log"; then exit 1; fi
+          cmp -s -- "$squash" "$scope/check-mksquashfs.bin"
+          /usr/bin/python3 -I -B - "$squash" <<'PY'
+          import sys
+          with open(sys.argv[1], 'rb') as f: b = f.read(20)
+          assert b[:6] == b'\x7fELF\x02\x01' and b[18:20] == b'\x3e\x00'
+          PY
+          echo 'DEX_LINUX_ARCHIVE_TOOLS_OK'
+
+          stage=build
+          "${clean[@]}" "$node_path" - "$scope" "$zip_e" "$sha_e" <<'NODE'
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const fs = require('node:fs');
+          const [scope, filename, sha] = process.argv.slice(2);
+          const config = require('./electron-builder.json');
+          assert(!config.electronDist && !config.electronDownload && !config.toolsets &&
+            Array.isArray(config.appImage.executableArgs) && !config.appImage.executableArgs.length);
+          config.directories = { ...config.directories, output: path.join(scope, 'out') };
+          config.extraMetadata = { ...config.extraMetadata, author: 'Dexerion',
+            homepage: 'https://github.com/DarrelX4739/Dexerion_Source' };
+          config.linux = { target: ['AppImage'], artifactName: 'Dexerion-$' + '{version}-$' + '{arch}.$' + '{ext}',
+            icon: '../code/assets/logo.png', category: 'Network', executableName: 'dexerion',
+            desktop: { entry: { StartupWMClass: 'Dexerion' } } };
+          config.afterPack = path.resolve('../../.github/packaging/after-pack.cjs');
+          config.npmRebuild = false; // only locked pure-JS production dependency, installed above
+          // The explicit modern option key selects the stock checksum-aware branch.
+          // One official Electron download only; the npm package's dist is unused.
+          config.electronDownload = { force: true, checksums: { [filename]: sha } };
+          fs.writeFileSync(path.join(scope, 'electron-builder.ci.json'), JSON.stringify(config), { flag: 'wx' });
+          NODE
+          if ! "${clean[@]}" "$node_path" ./node_modules/electron-builder/cli.js --linux AppImage --x64 --config "$scope/electron-builder.ci.json" --publish never >"$scope/build.log" 2>&1; then exit 1; fi
+          cmp -s -- "$squash" "$scope/check-mksquashfs.bin"
+          printf '%s  %s\n%s  %s\n' "$sha_7" "$zip_7" "$sha_m" "$zip_m" | sha256sum --check --status
+          [[ ! -e node_modules/electron/dist && ! -L node_modules/electron/dist ]]
+          shopt -s nullglob globstar
+          zips=( "$scope/cache"/**/"$zip_e" )
+          [[ "${#zips[@]}" == 1 && -f "${zips[0]}" && ! -L "${zips[0]}" ]]
+          printf '%s  %s\n' "$sha_e" "${zips[0]}" | sha256sum --check --status
+          images=( "$scope"/out/*.AppImage )
+          [[ "${#images[@]}" == 1 && -f "${images[0]}" && ! -L "${images[0]}" ]]
+          runtime="$scope/out/linux-unpacked"
+          [[ -f "$runtime/dexerion-bin" && ! -L "$runtime/dexerion-bin" && -f "$runtime/resources/app.asar" && ! -L "$runtime/resources/app.asar" ]]
+          /usr/bin/python3 -I -B - "${zips[0]}" "$runtime/dexerion-bin" <<'PY'
+          import hashlib, sys, zipfile
+          def digest(f):
+              h = hashlib.sha256()
+              for part in iter(lambda: f.read(1024*1024), b''): h.update(part)
+              return h.digest()
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert len([i for i in z.infolist() if i.filename == 'electron']) == 1
+              with z.open('electron') as f: expected = digest(f)
+          with open(sys.argv[2], 'rb') as f:
+              assert digest(f) == expected
+          PY
+          "${clean[@]}" "$node_path" - "$runtime/resources/app.asar" <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const asar = require('@electron/asar');
+          for (const path of ['main.js', 'src/main/browser.js', 'src/main/profile.js']) {
+            assert.deepEqual(asar.extractFile(process.argv[2], path), fs.readFileSync('../code/' + path));
+          }
+          NODE
+          printf 'DEX_LINUX_ARCHIVE_BUILD_OK electron=%s app_asar=%s\n' "$sha_e" "$(sha256sum "$runtime/resources/app.asar" | cut -d ' ' -f 1)"
+
+          stage=archive
+          for kind in baseline candidate; do
+            src="$GITHUB_WORKSPACE/$kind"
+            if ! "${clean[@]}" "$node_path" "$src/.github/packaging/linux-installer/build.cjs" --runtime "$runtime" --payload "${images[0]}" --output "$scope/$kind.run" --arch x64 >"$scope/$kind.log" 2>&1; then exit 1; fi
+          done
+          "${clean[@]}" /usr/bin/python3 -I -B "$verifier" "$candidate/.github/packaging/linux-installer/extractor.sh" \
+            "$scope/baseline.run" "$scope/candidate.run" "${images[0]}" "$runtime" "$candidate"
+          for root in "$candidate" "$baseline"; do
+            git -C "$root" diff --quiet
+            git -C "$root" diff --cached --quiet
+          done
+          done_receipt=true
