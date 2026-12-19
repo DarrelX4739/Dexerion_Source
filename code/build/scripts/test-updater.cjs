@@ -232,6 +232,63 @@ test('Settings switch off prevents all startup network; manual checks still requ
   assert.equal((await updater.checkAndOffer(win,true)).state,'dismissed');
   assert.deepEqual(calls,['check','Update detected']);
 });
+test('Startup updater honors a preference change while the real offline release check is pending', {timeout:3000}, async t => {
+  function setup() {
+    const requested = deferred(), deliver = deferred();
+    const profile = {data:{settings:{autoUpdate:true}}};
+    const win = {isDestroyed:()=>false}, events = [];
+    const blocked = () => assert.fail('Declined checks must not stage, quit, or launch');
+    const app = Object.assign(new EventEmitter(), {
+      isPackaged:true, getPath:blocked, quit:blocked, relaunch:blocked,
+    });
+    const fetchFixture = async (url, options) => {
+      assert.equal(url, 'https://github.com/DarrelX4739/Dexerion_Source/releases/latest/download/dexerion-update.json');
+      assert.equal(options.redirect, 'manual');
+      events.push('manifest');
+      requested.resolve();
+      await deliver.promise;
+      return Response.json(fixture);
+    };
+    const updater = createUpdater({app,profile,info,platform:'win32-x64',
+      check:(local,os)=>checkRelease(local,os,fetchFixture),
+      download:blocked, launch:blocked, showRecovery:blocked,
+      openPrompt:async parent=>{
+        assert.equal(parent,win);
+        events.push('consent');
+        return {consent:Promise.resolve(false),signal:new AbortController().signal};
+      },
+    });
+    return {updater,profile,win,events,requested,deliver};
+  }
+  async function verify({manual=false, optOut=false, expected, events}) {
+    const r = setup();
+    if (manual) r.profile.data.settings.autoUpdate = false;
+    const pending = r.updater.checkAndOffer(r.win, manual);
+    try {
+      const requested = await Promise.race([
+        r.requested.promise.then(() => true),
+        pending.then(() => false),
+      ]);
+      assert.equal(requested, true, 'The check settled before requesting the synthetic manifest');
+      assert.equal(r.updater.status().busy, true);
+      assert.deepEqual(r.events, ['manifest']);
+      if (optOut) r.profile.data.settings.autoUpdate = false;
+    } finally {
+      r.deliver.resolve();
+      await pending.catch(() => {});
+    }
+    assert.deepEqual(await pending, {state:expected});
+    assert.deepEqual(r.events, events);
+    assert.equal(r.updater.status().busy, false);
+  }
+  await t.test('live opt-out prevents a deferred startup prompt', () =>
+    verify({optOut:true,expected:'disabled',events:['manifest']}));
+  await t.test('unchanged startup preference still reaches explicit consent', () =>
+    verify({expected:'dismissed',events:['manifest','consent']}));
+  await t.test('manual check still reaches consent with startup opted out', () =>
+    verify({manual:true,expected:'dismissed',events:['manifest','consent']}));
+});
+
 test('development builds never fetch and concurrent duplicate checks are suppressed', async t => {
   const dev = await controller(t,{packaged:false});
   assert.equal((await dev.updater.checkAndOffer(dev.win,true)).state, 'unsupported');
