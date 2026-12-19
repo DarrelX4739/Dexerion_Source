@@ -447,6 +447,228 @@ test('shipped Sessions page submits, inspects, opens and confirms removal of a s
   confirmed=true;find('Remove').click();await flush();assert.deepEqual(rows,[]);
   assert.equal(d.querySelector('.session-toggle'),null);
 });
+async function savedSessionRefreshFixture(t, {existing = false} = {}) {
+  const tab = {url:'https://example.test/owned-session',title:'Fixture tab'};
+  let rows = existing ? sessions.save([],{name:'Existing workspace',tabs:[tab],activeIndex:0}).sessions : [];
+  const reads = [], opened = [], writes = [], pendingWrites = [];
+  let initial = true, failName, failCode, holdName;
+  const d = await page(t,'sessions',async (channel,arg) => {
+    if(channel==='dex:sessions-list') {
+      const snapshot = {ok:true,sessions:sessions.list(rows)};
+      if(initial) { initial=false; return snapshot; }
+      return new Promise((resolve,reject)=>reads.push({snapshot,resolve,reject}));
+    }
+    if(channel==='dex:sessions-save') {
+      writes.push(arg);
+      if(arg===holdName)return new Promise(resolve=>pendingWrites.push({name:arg,resolve}));
+      if(arg===failName)return {ok:false,code:failCode};
+      const result = sessions.save(rows,{name:arg,tabs:[tab],activeIndex:0});
+      assert.equal(result.ok,true);
+      rows=result.sessions;
+      return {ok:true,id:result.session.id,session:result.session};
+    }
+    if(channel==='dex:sessions-detail')return {ok:true,session:sessions.detail(rows,arg)};
+    if(channel==='dex:sessions-restore') {
+      opened.push(sessions.restore(rows,arg));
+      return {ok:true};
+    }
+    throw Error(channel);
+  });
+  const $ = id => d.getElementById(id);
+  return {d,$,tab,reads,writes,opened,pendingWrites, rows:()=>rows,
+    fail(name,code='io'){failName=name;failCode=code;},
+    hold(name){holdName=name;},
+    async save(name){
+      const form=$('save-session');
+      if(form.hidden)$('save-window').click();
+      $('session-name').value=name;
+      form.requestSubmit();
+      await flush();
+    },
+    feedback:()=>$('session-feedback').textContent,
+    names:()=>[...d.querySelectorAll('.session-name')].map(row=>row.textContent),
+  };
+}
+
+test('Saved Sessions keeps the newer confirmed Save when an earlier shelf refresh resolves last', async t => {
+  const f=await savedSessionRefreshFixture(t);
+  await f.save('First'); await f.save('Second');
+  assert.equal(f.reads.length,2);
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  assert.equal(f.feedback(),'Session saved.');
+  assert.deepEqual(f.names().sort(),['First','Second']);
+  f.reads[0].resolve(f.reads[0].snapshot); await flush();
+  assert.deepEqual(f.writes,['First','Second']);
+  assert.deepEqual(f.rows().map(row=>row.name).sort(),['First','Second']);
+  assert.deepEqual(f.names().sort(),['First','Second']);
+  assert.equal(f.feedback(),'Session saved.');
+  assert.equal(f.$('retry-list').hidden,true);
+});
+
+test('Saved Sessions keeps the current failed Save and draft when an earlier confirmed Save refresh returns', async t => {
+  const f=await savedSessionRefreshFixture(t);
+  await f.save('First'); f.fail('Second'); await f.save('Second');
+  assert.equal(f.$('session-feedback').textContent,'');
+  assert.equal(f.$('session-error-message').textContent,'Dexerion could not update saved sessions.');
+  assert.equal(f.$('session-name').value,'Second');
+  f.reads[0].resolve(f.reads[0].snapshot); await flush();
+  assert.equal(f.feedback(),'');
+  assert.equal(f.$('session-error-message').textContent,'Dexerion could not update saved sessions.');
+  assert.equal(f.$('session-name').value,'Second');
+  assert.deepEqual(f.rows().map(row=>row.name),['First']);
+  assert.deepEqual(f.names(),['First']);
+});
+
+test('Saved Sessions keeps a newer successful Open message and still lists an earlier confirmed Save',async t=>{
+  const f=await savedSessionRefreshFixture(t,{existing:true});
+  await f.save('First');
+  f.d.querySelector('.session-toggle').click(); await flush();
+  const open=[...f.d.querySelectorAll('.session-actions button')].find(button=>button.textContent==='Open in new window');
+  open.click(); await flush();
+  assert.deepEqual(f.opened,[{tabs:[f.tab],activeIndex:0}]);
+  assert.equal(f.feedback(),'Session opened in a new window.');
+  f.reads[0].resolve(f.reads[0].snapshot); await flush();
+  assert.equal(f.feedback(),'Session opened in a new window.');
+  assert.deepEqual(f.names().sort(),['Existing workspace','First']);
+});
+
+test('Saved Sessions preserves equivalent keyboard row focus through an earlier Save shelf repaint',async t=>{
+  const f=await savedSessionRefreshFixture(t,{existing:true});
+  await f.save('First');
+  const prior=f.d.querySelector('.session-toggle');
+  prior.focus(); prior.click(); await flush();
+  const open=[...f.d.querySelectorAll('.session-actions button')].find(button=>button.textContent==='Open in new window');
+  open.click(); await flush();
+  assert.equal(f.feedback(),'Session opened in a new window.');
+  assert.equal(f.d.activeElement,prior);
+  assert.equal(f.d.hasFocus(),true);
+  f.reads[0].resolve(f.reads[0].snapshot); await flush();
+  const replacement=[...f.d.querySelectorAll('.session-toggle')].find(row=>row.textContent.includes('Existing workspace'));
+  assert.ok(replacement);
+  assert.notEqual(replacement,prior);
+  assert.equal(prior.isConnected,false);
+  assert.equal(f.d.activeElement,replacement);
+  assert.equal(f.feedback(),'Session opened in a new window.');
+});
+
+test('Saved Sessions keeps a newer Open message while offering Retry for the still-current failed list',async t=>{
+  const f=await savedSessionRefreshFixture(t,{existing:true});
+  await f.save('First');
+  f.d.querySelector('.session-toggle').click(); await flush();
+  const open=[...f.d.querySelectorAll('.session-actions button')].find(button=>button.textContent==='Open in new window');
+  open.click(); await flush();
+  f.reads[0].reject(Error('fixture list read refused')); await flush();
+  assert.equal(f.feedback(),'Session opened in a new window.');
+  assert.equal(f.$('session-error').hidden,false);
+  assert.equal(f.$('session-error-message').textContent,'Saved sessions could not be loaded.');
+  assert.equal(f.$('retry-list').hidden,false);
+  assert.equal(open.isConnected,true);
+  f.$('retry-list').click();
+  assert.equal(f.reads.length,2);
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  assert.deepEqual(f.names().sort(),['Existing workspace','First']);
+  assert.equal(f.$('retry-list').hidden,true);
+});
+
+test('Saved Sessions does not replace a newer Save error with an older list failure result', async t=>{
+  const f=await savedSessionRefreshFixture(t);
+  await f.save('First'); f.fail('Second','no-web-tabs'); await f.save('Second');
+  const error='There are no eligible websites in this workspace to save.';
+  assert.equal(f.$('session-error-message').textContent,error);
+  f.reads[0].resolve({ok:false,code:'io'}); await flush();
+  assert.equal(f.feedback(),'');
+  assert.equal(f.$('session-error-message').textContent,error);
+  assert.equal(f.$('retry-list').hidden,false);
+  assert.equal(f.$('session-name').value,'Second');
+  f.$('retry-list').click();
+  assert.equal(f.reads.length,2);
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  assert.deepEqual(f.names(),['First']);
+  assert.equal(f.$('session-name').value,'Second');
+  assert.equal(f.$('retry-list').hidden,true);
+});
+
+test('Saved Sessions ignores a rejected list read already superseded by a newer Save refresh',async t=>{
+  const f=await savedSessionRefreshFixture(t);
+  await f.save('First'); await f.save('Second');
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  f.reads[0].reject(Error('fixture outdated list failed')); await flush();
+  assert.equal(f.feedback(),'Session saved.');
+  assert.equal(f.$('session-error').hidden,true);
+  assert.equal(f.$('retry-list').hidden,true);
+  assert.deepEqual(f.names().sort(),['First','Second']);
+});
+
+test('Saved Sessions offers Retry after a failed current list read despite a later read-only Inspect', async t=>{
+  const f=await savedSessionRefreshFixture(t,{existing:true});
+  await f.save('First');
+  const existing=f.d.querySelector('.session-toggle');
+  existing.click(); await flush();
+  assert.equal(existing.getAttribute('aria-expanded'),'true');
+  assert.ok(f.d.querySelector('.session-actions'));
+  f.reads[0].reject(Error('fixture list failed')); await flush();
+  assert.equal(existing.getAttribute('aria-expanded'),'true');
+  assert.ok(f.d.querySelector('.session-actions'));
+  assert.equal(f.$('retry-list').hidden,false);
+  assert.equal(f.$('session-error-message').textContent,'Saved sessions could not be loaded.');
+  assert.equal(f.feedback(),'');
+  f.$('retry-list').click();
+  assert.equal(f.reads.length,2);
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  assert.deepEqual(f.names().sort(),['Existing workspace','First']);
+  assert.equal(f.$('retry-list').hidden,true);
+});
+
+for (const readOutcome of ['rejection','failed result']) {
+  test('Saved Sessions keeps genuine list Retry when its '+readOutcome+' precedes a newer Save failure', async t=>{
+    const f=await savedSessionRefreshFixture(t);
+    await f.save('First');
+    f.hold('Second'); await f.save('Second');
+    assert.deepEqual(f.pendingWrites.map(write=>write.name),['Second']);
+    const read=f.reads[0];
+    if(readOutcome==='rejection')read.reject(Error('fixture read refused'));
+    else read.resolve({ok:false,code:'io'});
+    await flush();
+    assert.equal(f.$('retry-list').hidden,false);
+    const listError=f.$('session-error-message').textContent;
+    f.pendingWrites[0].resolve({ok:false,code:'capacity'}); await flush();
+    assert.match(f.$('session-error-message').textContent,/already has 24 saved sessions/);
+    assert.equal(f.$('retry-list').hidden,false);
+    assert.equal(f.$('session-name').value,'Second');
+    assert.equal(f.feedback(),'');
+    assert.deepEqual(f.names(),[]);
+
+    // Another explicit action clears the stale capacity error, not the real list failure.
+    f.hold('Third'); await f.save('Third');
+    assert.equal(f.$('session-error-message').textContent,listError);
+    assert.equal(f.$('retry-list').hidden,false);
+    f.pendingWrites[1].resolve({ok:false,code:'no-web-tabs'}); await flush();
+    assert.match(f.$('session-error-message').textContent,/no eligible websites/);
+    assert.equal(f.$('retry-list').hidden,false);
+    f.$('retry-list').click();
+    assert.equal(f.$('retry-list').hidden,true);
+    assert.equal(f.reads.length,2);
+    f.reads[1].resolve(f.reads[1].snapshot); await flush();
+    assert.deepEqual(f.names(),['First']);
+    assert.equal(f.$('session-name').value,'Third');
+    assert.equal(f.$('retry-list').hidden,true);
+    assert.equal(f.$('session-error').hidden,true);
+  });
+}
+
+test('Saved Sessions still offers list Retry if its current confirmed Save cannot refresh', async t=>{
+  const f=await savedSessionRefreshFixture(t);
+  await f.save('First');
+  f.reads[0].resolve({ok:false,code:'io'}); await flush();
+  assert.deepEqual(f.rows().map(row=>row.name),['First']);
+  assert.equal(f.feedback(),'Session saved. Retry to refresh the list.');
+  assert.equal(f.$('retry-list').hidden,false);
+  f.$('retry-list').click();
+  assert.equal(f.reads.length,2);
+  f.reads[1].resolve(f.reads[1].snapshot); await flush();
+  assert.deepEqual(f.names(),['First']);
+  assert.equal(f.$('retry-list').hidden,true);
+});
 async function filesSearchFixture(t,{deferInventory=false}={}) {
   const harbour={title:'Harbour report',kind:'report',chatId:'one',index:0,version:1};
   const robotics={title:'Robotics site',kind:'site',chatId:'two',index:1,version:1};

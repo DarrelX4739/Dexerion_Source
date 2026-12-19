@@ -147,7 +147,7 @@ const shelfSort = byId('session-sort');
 const shelfClear = byId('session-clear');
 const byName = new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 const dateFmt = new Intl.DateTimeFormat(undefined, {year:'numeric',month:'short',day:'numeric'});
-const state = { rows: new Map(), openId: null, listRequest: 0, detailRequest: 0, busy: false };
+const state = { rows: new Map(), openId: null, listRequest: 0, listFailure: null, detailRequest: 0, busy: false };
 const feedbackText = {
   'invalid-name':'Enter a session name of up to 80 characters.',
   'name-conflict':'This session was renamed while you were editing. To retry, copy your draft, then close and reopen the session details.',
@@ -170,12 +170,24 @@ function button(text, className = 'btn ghost') {
   b.type = 'button';
   return b;
 }
-function errorMessage(raw, fallback, retry = false) {
+function currentListFailure() {
+  return state.listFailure?.request === state.listRequest ? state.listFailure : null;
+}
+function showError(message) {
   error.hidden = false;
-  byId('session-error-message').textContent = feedbackText[raw?.code] || fallback;
-  retryButton.hidden = !retry;
+  byId('session-error-message').textContent = message;
+  retryButton.hidden = !currentListFailure();
+}
+function errorMessage(raw, fallback) {
+  showError(feedbackText[raw?.code] || fallback);
 }
 function clearError() {
+  const failure = currentListFailure();
+  if (failure) {
+    // Clear an old action error without losing recovery for a known list failure.
+    showError(failure.message);
+    return;
+  }
   error.hidden = true;
   retryButton.hidden = true;
   byId('session-error-message').textContent = '';
@@ -253,7 +265,12 @@ saveForm.addEventListener('submit', async event => {
   if (!result) { restoreFormFocus(saveName, focus); return; }
   saveName.value = '';
   saveMode(false);
-  const refreshed = await refresh({preserveRowFocus:true});
+  // A newer mutation, inspection or list read owns the shelf and feedback.
+  const mutation = mutationVersion, detail = state.detailRequest, request = state.listRequest + 1;
+  const ownsListFeedback = () => mutation === mutationVersion && request === state.listRequest;
+  const isCurrent = () => ownsListFeedback() && detail === state.detailRequest;
+  const refreshed = await refresh({preserveRowFocus:true, ownsFeedback:ownsListFeedback});
+  if (!isCurrent()) return;
   const row = state.rows.get(result.id || result.session?.id);
   const hiddenBySearch = row?.row.hidden;
   restoreFormFocus(hiddenBySearch ? shelfQuery : row?.toggle || (refreshed ? openSave : retryButton), focus);
@@ -353,15 +370,22 @@ shelfQuery.addEventListener('keydown',event=>{
     clearShelf();
   }
 });
-async function refresh({preserveRowFocus = false, isCurrent = () => true} = {}) {
+async function refresh({preserveRowFocus = false, isCurrent = () => true, ownsFeedback = isCurrent} = {}) {
   const request = ++state.listRequest;
+  state.listFailure = null;
   list.setAttribute('aria-busy','true');
   clearError();
+  const reportFailure = raw => {
+    const message = feedbackText[raw?.code] || 'Saved sessions could not be loaded.';
+    state.listFailure = {request, message};
+    if (ownsFeedback() || error.hidden) showError(message);
+    else retryButton.hidden = false; // Keep the newer action error, but let the person retry this list read.
+  };
   try {
     const response = await bridge.invoke('dex:sessions-list');
     if (request !== state.listRequest || !isCurrent()) return false;
     if (!response?.ok || !Array.isArray(response.sessions)) {
-      errorMessage(response,'Saved sessions could not be loaded.',true);
+      reportFailure(response);
       return false;
     }
     const focusedId = preserveRowFocus && document.hasFocus()
@@ -377,7 +401,7 @@ async function refresh({preserveRowFocus = false, isCurrent = () => true} = {}) 
     }
     return true;
   } catch {
-    if (request === state.listRequest && isCurrent()) errorMessage(null,'Saved sessions could not be loaded.',true);
+    if (request === state.listRequest && isCurrent()) reportFailure(null);
     return false;
   } finally {
     if (request === state.listRequest) list.removeAttribute('aria-busy');
