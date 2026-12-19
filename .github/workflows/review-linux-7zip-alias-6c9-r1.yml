@@ -1,0 +1,252 @@
+name: Dexerion 6c9 Linux stock 7zip alias custody only
+on:
+  push:
+    branches: [review/linux-7zip-alias-6c9-r1]
+    paths:
+      - '.github/workflows/review-linux-7zip-alias-6c9-r1.yml'
+permissions:
+  contents: read
+concurrency:
+  group: review/linux-7zip-alias-6c9-r1
+  cancel-in-progress: false
+jobs:
+  alias-custody:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/linux-7zip-alias-6c9-r1' &&
+      github.event_name == 'push' && !github.event.created &&
+      !github.event.deleted && !github.event.forced && github.run_attempt == 1 &&
+      github.event.before == '6c9c60dec1a9465d3cfc9cb76221b6ab2e9e4b41'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      DEX_SOURCE: '6c9c60dec1a9465d3cfc9cb76221b6ab2e9e4b41'
+      DEX_TREE: '3be5fbd188d318a8208f8221f9f5cf3c598a6231'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Admit one exact stock archive and alias as data
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          stage=scope
+          scope=''
+          done_receipt=false
+          finish() {
+            local rc=$?
+            trap - EXIT
+            if [[ -n "$scope" ]]; then
+              if ! cd / || ! rm -rf -- "$scope" || [[ -e "$scope" || -L "$scope" ]]; then
+                rc=1; stage=cleanup
+              fi
+            fi
+            if [[ "$rc" == 0 && "$done_receipt" == true ]]; then
+              echo 'DEX_LINUX_7ZIP_PREFLIGHT PASS 6c9c60dec1a9465d3cfc9cb76221b6ab2e9e4b41 linux-x64 custody-only'
+            else
+              printf 'DEX_LINUX_7ZIP_PREFLIGHT HOLD stage=%s custody-only\n' "$stage"
+              rc=1
+            fi
+            exit "$rc"
+          }
+          trap finish EXIT
+
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git show -s --format=%P HEAD)" == "$DEX_SOURCE" ]]
+          [[ "$(git rev-parse "$DEX_SOURCE^{tree}")" == "$DEX_TREE" ]]
+          [[ "$(git show -s --format=%s HEAD)" == 'Review exact Linux stock 7zip alias custody only' ]]
+          [[ "$(git -c core.quotePath=false diff-tree --no-commit-id --name-status -r HEAD)" == "$(printf 'A\t%s' '.github/workflows/review-linux-7zip-alias-6c9-r1.yml')" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          echo 'DEX_LINUX_7ZIP_SCOPE_OK'
+
+          stage=host
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$(id -u)" != 0 && "$(uname -m)" == x86_64 ]]
+          node_path="$(realpath -e -- "$(command -v node)")"
+          [[ "$node_path" == /opt/hostedtoolcache/node/24.24.0/x64/bin/node ]]
+          node_bin="${node_path%/*}"
+          [[ "$(realpath -e -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" && -d "$RUNNER_TEMP" && -O "$RUNNER_TEMP" ]]
+          scope="$(mktemp -d -- "$RUNNER_TEMP/dex-7zip-6c9.XXXXXXXX")"
+          mkdir -m 700 "$scope/home" "$scope/tmp" "$scope/cache" "$scope/conf" "$scope/data" "$scope/npm" "$scope/builder" "$scope/source"
+          # Distinct owned npm config files: npm rejects a duplicate source path.
+          (set -o noclobber; : > "$scope/conf/user.npmrc"; : > "$scope/conf/global.npmrc")
+          [[ -f "$scope/conf/user.npmrc" && ! -L "$scope/conf/user.npmrc" && ! -s "$scope/conf/user.npmrc" ]]
+          [[ -f "$scope/conf/global.npmrc" && ! -L "$scope/conf/global.npmrc" && ! -s "$scope/conf/global.npmrc" ]]
+          # Fresh process environment: no runner credentials, tokens, proxies, mirrors,
+          # loaders, npm platform/registry overrides, alternate tools, TLS or checksum bypass.
+          clean=(/usr/bin/env -i "PATH=$node_bin:/usr/bin:/bin" LANG=C LC_ALL=C
+            "HOME=$scope/home" "TMPDIR=$scope/tmp" "XDG_CACHE_HOME=$scope/cache"
+            "XDG_CONFIG_HOME=$scope/conf" "XDG_DATA_HOME=$scope/data"
+            "npm_config_cache=$scope/npm" "npm_config_userconfig=$scope/conf/user.npmrc" "npm_config_globalconfig=$scope/conf/global.npmrc"
+            "npm_config_registry=https://registry.npmjs.org/" "npm_config_ignore_scripts=true"
+            "ELECTRON_BUILDER_CACHE=$scope/builder" CSC_IDENTITY_AUTO_DISCOVERY=false)
+
+          [[ "$("${clean[@]}" "$node_path" -p 'process.version+" "+process.platform+" "+process.arch')" == 'v24.24.0 linux x64' ]]
+          [[ "$("${clean[@]}" "$node_bin/npm" --version)" == 11.21.3 ]]
+
+          stage=deps-lock
+          [[ "$(git rev-parse "$DEX_SOURCE:code/build/package-lock.json")" == 3f130b1ee21f828ec8dcc33bc22d7527b69b5e27 ]]
+          [[ "$(git rev-parse "$DEX_SOURCE:code/build/package.json")" == c25db7527e555b1511ee08a48367397223a99d80 ]]
+          git show "$DEX_SOURCE:code/build/package.json" >"$scope/source/package.json"
+          git show "$DEX_SOURCE:code/build/package-lock.json" >"$scope/source/package-lock.json"
+          cd "$scope/source"
+          pinned_inputs() {
+            [[ "$(git hash-object package.json)" == c25db7527e555b1511ee08a48367397223a99d80 &&
+               "$(git hash-object package-lock.json)" == 3f130b1ee21f828ec8dcc33bc22d7527b69b5e27 ]]
+          }
+          pinned_inputs
+          "${clean[@]}" "$node_path" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { packages } = require('./package-lock.json');
+          assert.deepEqual(packages[''].dependencies, { 'adm-zip': '0.6.1' });
+          assert.equal(Object.keys(packages).length, 606);
+          for (const [name, entry] of Object.entries(packages)) {
+            if (!name) continue;
+            assert(!entry.link && entry.resolved);
+            const u = new URL(entry.resolved);
+            assert.equal(u.origin, 'https://registry.npmjs.org');
+            assert(!u.username && !u.password && !u.hash && !u.search);
+            assert.match(entry.integrity, /^sha(?:512|256|1)-[A-Za-z0-9+/]+=*$/);
+          }
+          NODE
+          echo 'DEX_LINUX_7ZIP_LOCKED_INPUTS_OK'
+          stage=deps-ci
+          /usr/bin/timeout --kill-after=5s 5m "${clean[@]}" "$node_bin/npm" ci --ignore-scripts --include=dev --no-audit --no-fund --fetch-retries=0 >"$scope/npm.log" 2>&1
+          stage=deps-bind
+          pinned_inputs
+          [[ ! -e node_modules/electron/dist && ! -L node_modules/electron/dist ]]
+          "${clean[@]}" "$node_path" <<'NODE'
+          const assert = require('node:assert/strict');
+          const { createRequire } = require('node:module');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const root = path.join(process.cwd(), 'node_modules');
+          const builder = fs.realpathSync(require.resolve('app-builder-lib/package.json'));
+          assert.equal(builder, path.join(root, 'app-builder-lib/package.json'));
+          const req = createRequire(builder);
+          assert.equal(fs.realpathSync(require.resolve('app-builder-lib/out/toolsets/7zip')), path.join(root, 'app-builder-lib/out/toolsets/7zip.js'));
+          assert.equal(fs.realpathSync(req.resolve('@electron/get/package.json')), path.join(root, 'app-builder-lib/node_modules/@electron/get/package.json'));
+
+          assert.equal(require('electron/package.json').version, '44.11.6');
+          assert.equal(require('electron-builder/package.json').version, '26.15.3');
+          assert.equal(require('app-builder-lib/package.json').version, '26.15.3');
+          assert.equal(req('@electron/get/package.json').version, '3.1.0');
+          NODE
+          echo 'DEX_LINUX_7ZIP_NPM_BIND_OK'
+
+          stage=resolver
+          /usr/bin/timeout --kill-after=5s 90s "${clean[@]}" "$node_path" - "$scope/alias.path" <<'NODE' >"$scope/resolver.log" 2>&1
+          const fs = require('node:fs');
+          require('app-builder-lib/out/toolsets/7zip').getPath7za().then(alias => {
+            if (typeof alias !== 'string' || /[\r\n\0]/.test(alias)) throw new Error('Invalid resolver path');
+            fs.writeFileSync(process.argv[2], alias + '\n', { flag: 'wx' });
+          }).catch(() => { process.exitCode = 1; });
+          NODE
+          expected="$scope/builder/7zip@1.0.0/7zip-linux-x64-16wjr/bin/7za"
+          [[ -f "$scope/alias.path" && ! -L "$scope/alias.path" && -O "$scope/alias.path" ]]
+          mapfile -t output <"$scope/alias.path"
+          [[ ${#output[@]} == 1 && "${output[0]}" == "$expected" ]]
+          echo 'DEX_LINUX_7ZIP_RESOLVER_RETURNED'
+
+          stage=alias-custody
+          archive="$scope/builder/7zip@1.0.0/7zip-linux-x64.tar.gz"
+          (set -o noclobber; /usr/bin/cat >"$scope/guard.py" <<'PY'
+          import hashlib, os, stat, sys, tarfile
+          from pathlib import Path
+
+          MAX = 8 * 1024 * 1024
+          DIGEST = 'd151bb44b2a9d9bfc52813ce4cac042916394a0ab8a56bd5d221a5dc9ef8d5d7'
+          ROOT = Path('builder/7zip@1.0.0')
+          CACHE = ROOT / '7zip-linux-x64-16wjr'
+          LINK = CACHE / 'bin/7za'
+          ARCHIVE = ROOT / '7zip-linux-x64.tar.gz'
+
+          def require(check):
+              if not check:
+                  raise ValueError('7zip tool custody')
+
+          def paths(scope_arg, archive_arg, link_arg):
+              scope = Path(scope_arg)
+              require(scope.is_absolute() and str(scope) == scope_arg and scope.resolve(strict=True) == scope)
+              base = scope / ROOT
+              link = scope / LINK
+              archive = scope / ARCHIVE
+              require(str(link) == link_arg and str(archive) == archive_arg)
+              for p in (scope, base.parent, base, scope / CACHE, link.parent):
+                  info = p.lstat()
+                  require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022)
+              info = link.lstat()
+              binary = link.with_name('7zz')
+              require(stat.S_ISLNK(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1)
+              require(os.readlink(link) == '7zz' and link.resolve(strict=True) == binary)
+              return archive, binary
+
+          def open_owned(p, executable=False):
+              fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+              f = os.fdopen(fd, 'rb')
+              try:
+                  s = os.fstat(f.fileno())
+                  require(stat.S_ISREG(s.st_mode) and s.st_uid == os.getuid() and s.st_nlink == 1
+                          and not s.st_mode & 0o022 and 20 <= s.st_size <= MAX)
+                  require(not executable or bool(s.st_mode & stat.S_IXUSR))
+              except Exception:
+                  f.close()
+                  raise
+              return f
+
+          def verify_payload(archive, executable, digest):
+              require(hashlib.sha256(archive.read(MAX + 1)).hexdigest() == digest)
+              archive.seek(0)
+              kinds = {
+                  '7zip': tarfile.DIRTYPE, '7zip/bin': tarfile.DIRTYPE,
+                  '7zip/bin/7za': tarfile.SYMTYPE, '7zip/bin/7zz': tarfile.REGTYPE,
+                  '7zip/LICENSE.txt': tarfile.REGTYPE, '7zip/COPYING': tarfile.REGTYPE,
+              }
+              scalar_metadata = {'mtime', 'atime', 'ctime', 'uid', 'gid', 'uname', 'gname'}
+              seen = {}
+              with tarfile.open(fileobj=archive, mode='r:gz') as tf:
+                  for m in tf:
+                      name = m.name
+                      require(name in kinds and name not in seen and m.type == kinds[name])
+                      require(set(m.pax_headers) <= scalar_metadata and m.sparse is None)
+                      if m.type == tarfile.SYMTYPE:
+                          require(m.linkname == '7zz' and m.size == 0)
+                      elif m.type == tarfile.DIRTYPE:
+                          require(not m.linkname and m.size == 0)
+                      else:
+                          require(not m.linkname and 0 < m.size <= MAX)
+                      seen[name] = m
+                  require(seen.keys() == kinds.keys())
+                  binary = seen['7zip/bin/7zz']
+                  require(binary.size >= 20)
+                  with tf.extractfile(binary) as member:
+                      expected = member.read(MAX+1)
+              actual = executable.read(MAX+1)
+              require(expected[:7] == b'\x7fELF\x02\x01\x01' and expected[18:20] == b'\x3e\x00'
+                      and len(expected) == binary.size and actual == expected)
+
+          if __name__ == '__main__':
+              try:
+                  archive, binary = paths(*sys.argv[1:])
+                  with open_owned(archive) as bundle, open_owned(binary, executable=True) as target:
+                      verify_payload(bundle, target, DIGEST)
+              except Exception:
+                  sys.exit(1)
+          PY
+          )
+          printf '%s  %s\n' f3aa4e9217b242a1d9dae992e193b944da14de960961286947f7d0ed86035e47 "$scope/guard.py" | /usr/bin/sha256sum --check --status
+          # This guard hashes the owned official archive before decoding its metadata.
+          /usr/bin/timeout --kill-after=5s 15s "${clean[@]}" /usr/bin/python3 -I -B "$scope/guard.py" "$scope" "$archive" "$expected"
+          echo 'DEX_LINUX_7ZIP_ARCHIVE_SHA_AND_ALIAS_CUSTODY_OK'
+          done_receipt=true
