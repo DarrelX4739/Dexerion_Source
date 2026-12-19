@@ -80,12 +80,22 @@ function samplePower(label, seconds) {
   catch { return JSON.parse(String(stdout).trim()); }
 }
 
-async function prepareEdge(base, scenario) {
+function armCleanup(close, dir) {
+  return async () => {
+    try { await close(); }
+    catch { throw new Error('browser close was not acknowledged; throwaway profile left in place'); }
+    try { fs.rmSync(dir, { recursive: true, force: true }); }
+    catch { throw new Error('could not remove the throwaway profile after browser close'); }
+  };
+}
+
+async function prepareEdge(base, scenario, own) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-power-edge-'));
   const context = await chromium.launchPersistentContext(dir, {
     channel: 'msedge', headless: false,
     args: ['--no-first-run', '--no-default-browser-check', '--disable-background-networking'],
   });
+  own(armCleanup(() => context.close(), dir));
   const animated = scenario !== 'idle' && scenario !== 'background';
   const pages = [];
   const first = context.pages()[0] || await context.newPage();
@@ -107,14 +117,14 @@ async function prepareEdge(base, scenario) {
       await first.bringToFront();
     }
   }
-  return {
-    close: async () => { try { await context.close(); } catch {} try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} },
-  };
 }
 
-async function prepareDexerion(base, scenario) {
-  const launched = await launchDexerion({ attempts: 2, gpu: 'adaptive' });
-  const { win } = launched;
+async function prepareDexerion(base, scenario, own) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dex-power-dexerion-'));
+  // One attempt: launch failures do not expose a handle the benchmark can drain.
+  const launched = await launchDexerion({ attempts: 1, gpu: 'adaptive', profile: dir });
+  const { win, app } = launched;
+  own(armCleanup(() => app.close(), dir));
   const open = async (url, background) => {
     await win.evaluate(({ u, b }) => window.dexerion.invoke('dex:new-tab', u, b), { u: url, b: background });
   };
@@ -134,9 +144,6 @@ async function prepareDexerion(base, scenario) {
         && !tabs.some((t) => t.loading)) break;
     await win.waitForTimeout(150);
   }
-  return {
-    close: async () => { try { await launched.app.close(); } catch {} },
-  };
 }
 
 const SCENARIOS = ['idle', 'browsing', 'video', 'background', 'multitasking'];
@@ -162,24 +169,27 @@ const medianOf = (arr) => {
   // cannot serve as the baseline for a 10-minute matrix. Instead each
   // workload sample gets its own floor sample taken seconds earlier, with no
   // browser running — attribution is then local in time and immune to drift.
+  let incompleteCleanup = false;
   try {
-    for (const scenario of RUN_SCENARIOS) {
+    scenarios: for (const scenario of RUN_SCENARIOS) {
       results.scenarios[scenario] = {};
       for (const browser of ['edge', 'dexerion']) {
         console.log('=== ' + browser + ' / ' + scenario + ' ===');
-        let session = null;
+        let cleanup, preparing = false, measured;
         try {
-          await sleep(2000); // let the previous browser's processes exit
+          await sleep(2000); // settle after the previous owned close and cleanup
           const floor = samplePower(browser + '-' + scenario + '-floor', FLOOR_SEC);
-          session = browser === 'edge'
-            ? await prepareEdge(base, scenario)
-            : await prepareDexerion(base, scenario);
+          preparing = true;
+          const own = fn => { cleanup = fn; };
+          await (browser === 'edge'
+            ? prepareEdge(base, scenario, own)
+            : prepareDexerion(base, scenario, own));
           await sleep(SETTLE_MS);
           const power = samplePower(browser + '-' + scenario, SAMPLE_SEC);
           const floorMedian = medianOf(floor.samplesMW);
           const spread = round(power.p90MW - power.p10MW, 0);
           const attributable = round(power.medianMW - floorMedian, 1);
-          results.scenarios[scenario][browser] = {
+          measured = {
             floorMedianMW: floorMedian, floorP90: floor.p90MW,
             meanMW: power.meanMW, medianMW: power.medianMW,
             p10MW: power.p10MW, p90MW: power.p90MW,
@@ -187,14 +197,27 @@ const medianOf = (arr) => {
             noiseLimited: spread > Math.max(attributable, 150),
             sampleCount: power.sampleCount,
           };
-          console.log(browser + ': median ' + power.medianMW + ' mW vs floor ' + floorMedian
-            + ' mW -> attributable ' + attributable + ' mW (spread ' + spread + ')');
         } catch (err) {
           const msg = String(err && err.message || err);
           results.errors.push(browser + '/' + scenario + ': ' + msg);
           console.error(browser + '/' + scenario + ' ERROR: ' + msg);
         } finally {
-          if (session) await session.close();
+          if (preparing) {
+            try {
+              if (!cleanup) throw new Error('setup did not provide an owned handle; cleanup is unverified');
+              await cleanup();
+            } catch (err) {
+              incompleteCleanup = true;
+              results.errors.push(browser + '/' + scenario + ' cleanup: ' + err.message);
+              console.error(browser + '/' + scenario + ' CLEANUP ERROR: ' + err.message);
+            }
+          }
+        }
+        if (incompleteCleanup) break scenarios;
+        if (measured) {
+          results.scenarios[scenario][browser] = measured;
+          console.log(browser + ': median ' + measured.medianMW + ' mW vs floor ' + measured.floorMedianMW
+            + ' mW -> attributable ' + measured.attributableMW + ' mW (spread ' + measured.spreadMW + ')');
         }
       }
       const pair = results.scenarios[scenario];
@@ -203,14 +226,15 @@ const medianOf = (arr) => {
         console.log(scenario + ' reduction vs Edge: ' + pair.reductionVsEdgePct + '%');
       }
     }
-    const pairs = RUN_SCENARIOS.map((s) => results.scenarios[s]).filter((p) => Number.isFinite(p.reductionVsEdgePct));
-    results.meanReductionVsEdgePct = pairs.length
+    const pairs = RUN_SCENARIOS.map((s) => results.scenarios[s]).filter((p) => Number.isFinite(p?.reductionVsEdgePct));
+    results.meanReductionVsEdgePct = !incompleteCleanup && pairs.length
       ? round(pairs.reduce((a, p) => a + p.reductionVsEdgePct, 0) / pairs.length, 1) : null;
     results.method = 'Windows RAPL Energy Meter package power (mW), 1 Hz, first sample discarded. Paired floors: each workload median minus the median of a no-browser floor sample taken immediately before it. Identical local HTML workloads in throwaway profiles. noiseLimited=true when within-sample spread exceeds the attributable value.';
     fs.mkdirSync(path.dirname(OUT), { recursive: true });
     fs.writeFileSync(OUT, JSON.stringify(results, null, 2), 'utf8');
     console.log('POWER BENCHMARK EVIDENCE: ' + OUT);
-    console.log('POWER BENCHMARK MEAN REDUCTION: ' + results.meanReductionVsEdgePct + '%');
+    if (incompleteCleanup) process.exitCode = 1;
+    else console.log('POWER BENCHMARK MEAN REDUCTION: ' + results.meanReductionVsEdgePct + '%');
   } finally {
     server.close();
   }
