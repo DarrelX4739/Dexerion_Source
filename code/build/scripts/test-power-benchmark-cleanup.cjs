@@ -279,3 +279,124 @@ test('a retained background fixture tab that has gone to sleep cannot qualify th
   const close=index(r,'close','dexerion'), removed=index(r,'remove','dexerion');
   assert(close>=0&&close<removed);
 });
+
+const compareSource = readFileSync(path.join(__dirname, 'power-compare.js'), 'utf8');
+const powerPair = (edge, dex, noise) => ({
+  edge: { attributableMW: edge, noiseLimited: noise === 'edge' },
+  dexerion: { attributableMW: dex, noiseLimited: noise === 'dexerion' },
+});
+function compareOutput(baseline, candidate, expectedLines = 6) {
+  const lines = [], reads = [];
+  const sources = { baseline, candidate };
+  const processMock = Object.freeze({ argv: Object.freeze(['node', 'power-compare.js', 'baseline', 'candidate']) });
+  new Function('require', 'process', 'console', compareSource)(id => {
+    assert.equal(id, 'node:fs');
+    return { readFileSync(name, encoding) {
+      assert(Object.hasOwn(sources, name));
+      assert.equal(encoding, 'utf8');
+      reads.push(name);
+      return JSON.stringify(sources[name]);
+    } };
+  }, processMock, { log: line => lines.push(line) });
+  assert.deepEqual(reads, ['baseline', 'candidate']);
+  assert.equal(lines.length, expectedLines);
+  assert.deepEqual(lines.slice(0, 5).map(line => line.split(' ')[0]),
+    ['idle', 'browsing', 'video', 'background', 'multitasking']);
+  return lines;
+}
+
+test('power comparison labels clean intentional subsets and preserves legacy arithmetic', () => {
+  const legacy = {
+    idleBaseline: { medianMW: 100 },
+    scenarios: { idle: { edge: { medianMW: 200 }, dexerion: { medianMW: 160 } } },
+  };
+  const rows = compareOutput(legacy, {
+    errors: [], scenarios: { idle: powerPair(100, 50), browsing: powerPair(100, 80) },
+    meanReductionVsEdgePct: 35,
+  });
+  assert.equal(rows[0], 'idle          baseline Edge=    100 Dex=     60 | optimised Edge=    100 Dex=     50 | Dex vs own baseline: 16.7% | Dex vs Edge: 50%');
+  assert.match(rows[2], /Dex vs own baseline: n\/a \| Dex vs Edge: n\/a$/);
+  assert.equal(rows[5], 'diagnostic only: mean optimised-vs-Edge reduction (2 scenes): 35%');
+  assert.equal(compareOutput(legacy, legacy)[5],
+    'diagnostic only: mean optimised-vs-Edge reduction (1 scene): 40%');
+  compareOutput(legacy, { errors: [], scenarios: {} }, 5);
+});
+
+test('power comparison withholds aggregate after explicit readiness error or cleanup HOLD', () => {
+  const baseline = { scenarios: { idle: powerPair(100, 60) } };
+  const diagnostics = [
+    { errors: ['private-path-marker\\run.json: readiness timeout'], meanReductionVsEdgePct: 50 },
+    { errors: ['private-path-marker\\run.json: close failure'], meanReductionVsEdgePct: null },
+    { meanReductionVsEdgePct: null },
+  ];
+  for (const flags of diagnostics) {
+    const rows = compareOutput(baseline, { scenarios: { idle: powerPair(100, 50), background: {} }, ...flags });
+    assert.match(rows[0], /baseline Edge= +100 Dex= +60 \| optimised Edge= +100 Dex= +50 \| Dex vs own baseline: n\/a \| Dex vs Edge: 50%$/);
+    assert.equal(rows[5], 'diagnostic only: optimised-vs-Edge mean withheld (candidate run incomplete)');
+    assert(!rows.join('\n').includes('private-path-marker'));
+  }
+});
+
+test('power comparison withholds noisy contributing pairs but keeps their raw observed row', () => {
+  for (const arm of ['edge', 'dexerion']) {
+    const rows = compareOutput({ scenarios: { video: powerPair(100, 80) } }, {
+      errors: [], scenarios: { idle: powerPair(100, 50), video: powerPair(100, 60, arm) },
+    });
+    assert.match(rows[2], /optimised Edge= +100 Dex= +60 \|.*Dex vs Edge: 40%  \[noise-limited\]$/);
+    assert(rows[2].includes('Dex vs own baseline: ' + (arm === 'dexerion' ? 'n/a' : '25%')));
+    assert.equal(rows[5], 'diagnostic only: optimised-vs-Edge mean withheld (noise-limited candidate pair)');
+  }
+  const rows = compareOutput({ scenarios: {} }, {
+    errors: [], scenarios: { idle: powerPair(100, 50), video: { edge: powerPair(100, 60, 'edge').edge } },
+  });
+  assert.match(rows[2], /Dex vs Edge: n\/a  \[noise-limited\]$/);
+  assert.equal(rows[5], 'diagnostic only: mean optimised-vs-Edge reduction (1 scene): 50%');
+});
+
+test('baseline errors and noisy owning Dex measurement hide only the derived baseline comparison', () => {
+  const candidate = { errors: [], scenarios: { idle: powerPair(100, 50) } };
+  const baselineReports = [
+    { errors: ['private-path-marker'], scenarios: { idle: powerPair(100, 60) } },
+    { scenarios: { idle: powerPair(100, 60, 'dexerion') } },
+  ];
+  for (const baseline of baselineReports) {
+    const rows = compareOutput(baseline, candidate);
+    assert.match(rows[0], /baseline Edge= +100 Dex= +60 \| optimised Edge= +100 Dex= +50 \| Dex vs own baseline: n\/a \| Dex vs Edge: 50%$/);
+    assert.equal(rows[5], 'diagnostic only: mean optimised-vs-Edge reduction (1 scene): 50%');
+    assert(!rows.join('\n').includes('private-path-marker'));
+  }
+});
+
+test('power comparison keeps signed floor differences raw and withholds comparisons if either pair value is unusable', () => {
+  const baseline = { scenarios: { video: powerPair(100, 80) } };
+  for (const [edge, dex, observedEdge, observedDex] of [
+    [100, -20, '100', '-20'],
+    [100, 0, '100', '0'],
+    [0, 50, '0', '50'],
+    [-20, 50, '-20', '50'],
+    [100, Infinity, '100', 'null'],
+    [Infinity, 50, 'null', '50'],
+    [Number.MIN_VALUE, 50, '5e-324', '50'],
+  ]) {
+    const rows = compareOutput(baseline, {
+      errors: [], scenarios: { idle: powerPair(100, 50), video: powerPair(edge, dex) },
+      meanReductionVsEdgePct: 120,
+    });
+    assert(rows[2].includes('optimised Edge=' + observedEdge.padStart(7) + ' Dex=' + observedDex.padStart(7)));
+    assert.match(rows[2], /Dex vs Edge: n\/a$/);
+    assert.equal(rows[5], 'diagnostic only: optimised-vs-Edge mean withheld (floor-limited candidate pair)');
+  }
+  const extreme = powerPair(100, 9e307);
+  const rows = compareOutput(baseline, { scenarios: { idle: extreme, video: extreme } });
+  assert.match(rows[0], /Dex vs Edge: -9e\+307%$/);
+  assert.equal(rows[5], 'diagnostic only: optimised-vs-Edge mean withheld (floor-limited candidate pair)');
+});
+
+test('power comparison requires two positive finite Dex values for the own-baseline ratio only', () => {
+  const candidate = { errors: [], scenarios: { idle: powerPair(100, 50) } };
+  for (const priorDex of [-20, 0, Infinity, Number.MIN_VALUE, 80]) {
+    const rows = compareOutput({ scenarios: { idle: powerPair(100, priorDex) } }, candidate);
+    assert(rows[0].includes('Dex vs own baseline: ' + (priorDex === 80 ? '37.5%' : 'n/a')));
+    assert.equal(rows[5], 'diagnostic only: mean optimised-vs-Edge reduction (1 scene): 50%');
+  }
+});

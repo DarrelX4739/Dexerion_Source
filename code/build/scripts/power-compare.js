@@ -9,9 +9,17 @@
 const fs = require('node:fs');
 const a = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')); // baseline tree
 const b = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')); // optimised tree
+const producerFailed = (doc) => (Array.isArray(doc.errors) && doc.errors.length > 0)
+  || doc.meanReductionVsEdgePct === null;
+const baselineFailed = producerFailed(a), candidateFailed = producerFailed(b);
 const scenarios = ['idle', 'browsing', 'video', 'background', 'multitasking'];
-const pct = (before, after) => before > 0 ? ((before - after) / before) * 100 : 0;
+const positive = (value) => Number.isFinite(value) && value > 0;
 const r1 = (v) => Number(Number(v).toFixed(1));
+const pct = (before, after) => {
+  if (!positive(before) || !positive(after)) return null;
+  const value = ((before - after) / before) * 100;
+  return Number.isFinite(value) ? r1(value) : null;
+};
 const att = (doc, scenario, browser) => {
   const p = doc.scenarios[scenario] && doc.scenarios[scenario][browser];
   if (!p) return null;
@@ -21,13 +29,16 @@ const att = (doc, scenario, browser) => {
 const rows = scenarios.map((s) => {
   const eA = att(a, s, 'edge'), dA = att(a, s, 'dexerion');
   const eB = att(b, s, 'edge'), dB = att(b, s, 'dexerion');
+  const optimisedVsEdgePct = (eB && dB) ? pct(eB.value, dB.value) : null;
   return {
     scenario: s,
     baselineEdge: eA && eA.value, baselineDex: dA && dA.value,
     optimisedEdge: eB && eB.value, optimisedDex: dB && dB.value,
     noise: (eB && eB.noise) || (dB && dB.noise) || false,
-    dexChangeVsOwnBaselinePct: (dA && dB) ? r1(pct(dA.value, dB.value)) : null,
-    optimisedVsEdgePct: (eB && dB && eB.value > 0) ? r1(pct(eB.value, dB.value)) : null,
+    floorLimited: Boolean(eB && dB && optimisedVsEdgePct === null),
+    dexChangeVsOwnBaselinePct: (dA && dB && !baselineFailed && !candidateFailed && !dA.noise && !dB.noise)
+      ? pct(dA.value, dB.value) : null,
+    optimisedVsEdgePct,
   };
 });
 for (const row of rows) {
@@ -41,7 +52,17 @@ for (const row of rows) {
   );
 }
 const meanVsEdge = rows.filter((r) => r.optimisedVsEdgePct != null);
-if (meanVsEdge.length) {
-  console.log('mean optimised-vs-Edge reduction: '
-    + r1(meanVsEdge.reduce((s, r) => s + r.optimisedVsEdgePct, 0) / meanVsEdge.length) + '%');
+const mean = meanVsEdge.length
+  ? meanVsEdge.reduce((sum, row) => sum + row.optimisedVsEdgePct, 0) / meanVsEdge.length : null;
+// Baseline input is not part of the optimised-vs-Edge aggregate.
+if (candidateFailed) {
+  console.log('diagnostic only: optimised-vs-Edge mean withheld (candidate run incomplete)');
+} else if (rows.some((r) => r.floorLimited) || (mean !== null && !Number.isFinite(mean))) {
+  console.log('diagnostic only: optimised-vs-Edge mean withheld (floor-limited candidate pair)');
+} else if (meanVsEdge.some((r) => r.noise)) {
+  console.log('diagnostic only: optimised-vs-Edge mean withheld (noise-limited candidate pair)');
+} else if (meanVsEdge.length) {
+  console.log('diagnostic only: mean optimised-vs-Edge reduction ('
+    + meanVsEdge.length + (meanVsEdge.length === 1 ? ' scene' : ' scenes') + '): '
+    + r1(mean) + '%');
 }
