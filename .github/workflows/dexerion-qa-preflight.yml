@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
           path: review
       - name: Admit hosted dispatch and QA-only child
@@ -60,12 +60,18 @@ jobs:
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'REVIEW_HEAD' }
           $parent = git show -s '--format=%P' HEAD
-          if ($LASTEXITCODE -ne 0 -or $parent -cne '93557da216286c71774e500def37476fd0c9ec5c') { throw 'REVIEW_PARENT' }
-          $app = git show -s '--format=%P' HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $parent -cne '6f12b7273493957c207a34cb858e18db16e697e0') { throw 'REVIEW_PARENT' }
+          $fix = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $fix.Count -ne 2 -or
+              $fix[0] -cne '.github/qa/test-temp-ancestry.ps1' -or
+              $fix[1] -cne $env:DEX_PACKAGE_WORKFLOW) { throw 'FIX_PATH' }
+          $preflight = git show -s '--format=%P' HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $preflight -cne '93557da216286c71774e500def37476fd0c9ec5c') { throw 'PREFLIGHT_PARENT' }
+          $app = git show -s '--format=%P' HEAD~2
           if ($LASTEXITCODE -ne 0 -or $app -cne $env:DEX_PACKAGE_SOURCE) { throw 'APP_PARENT' }
-          $base = git show -s '--format=%P' HEAD~2
+          $base = git show -s '--format=%P' HEAD~3
           if ($LASTEXITCODE -ne 0 -or $base -cne 'e016e48cd40e4478a8fd2c917ab9e53ca2010607') { throw 'BASE' }
-          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD~1)
           if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 3 -or
               $changed[0] -cne '.github/qa/linux-package.cjs' -or
               $changed[1] -cne '.github/qa/windows-archive.cjs' -or
@@ -132,7 +138,9 @@ jobs:
               $ancestor = Get-Item -LiteralPath $tempParent -ErrorAction Stop
               while ($null -ne $ancestor) {
                 if (!$ancestor.PSIsContainer -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'TEMP_ANCESTRY' }
-                $ancestor = $ancestor.Parent
+                # .Parent returns a DirectoryInfo without the provider's PSIsContainer.
+                if ($null -eq $ancestor.Parent) { break }
+                $ancestor = Get-Item -LiteralPath $ancestor.Parent.FullName -ErrorAction Stop
               }
               $stageName = 'temp-collision'
               $slotRoot = Join-Path $tempParent ('dex-pkg-' + [guid]::NewGuid().ToString('N'))
