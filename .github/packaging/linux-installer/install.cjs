@@ -139,6 +139,7 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
   await safeDirectory(home, folder, true);
   const work = await fs.mkdtemp(path.join(folder, '.dexerion-stage-'));
   const created = [];
+  let warning = '';
   try {
     const stagedImage = path.join(work, imageName), stagedIcon = path.join(work, iconName), stagedMarker = path.join(work, marker);
     await fs.copyFile(payload, stagedImage, constants.COPYFILE_EXCL);
@@ -147,14 +148,22 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
     await fs.copyFile(logo, stagedIcon, constants.COPYFILE_EXCL);
     if (!upgrading) await fs.writeFile(stagedMarker, owner, { flag: 'wx' });
 
-    await publishFile(stagedIcon, icon, replaceIcon);
-    if (!replaceIcon) created.push(icon);
+    if (!replaceIcon) {
+      await publishFile(stagedIcon, icon, false);
+      created.push(icon);
+    }
     if (!upgrading) {
       await publishFile(stagedMarker, ownership, false);
       created.push(ownership);
     }
     await publishFile(stagedImage, executable, replaceImage);
     if (!replaceImage) created.push(executable);
+    // Keep the old icon until the executable commits. A cosmetic refresh
+    // failure after that point must not report a failed application update.
+    if (replaceIcon) {
+      try { await publishFile(stagedIcon, icon, true); }
+      catch { warning = 'Dexerion is installed, but Setup could not refresh its icon.'; }
+    }
   } catch (error) {
     await Promise.allSettled(created.map(file => fs.unlink(file)));
     throw error;
@@ -162,7 +171,6 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
     await cleanStage(work);
   }
   onProgress(75);
-  let warning = '';
   let menuStage;
   try {
     await safeDirectory(home, menuFolder, true);
@@ -173,7 +181,7 @@ async function install({ home, dataHome, destination, payload, logo, updateOnly 
     if (replace && !(await fs.readFile(desktop, 'utf8')).split('\n').includes(menuOwner)) throw Error('Unrelated shortcut');
     await publishFile(staged, desktop, replace);
   } catch {
-    warning = 'Dexerion is installed, but Setup could not add it to the application menu.';
+    warning = [warning, 'Dexerion is installed, but Setup could not add it to the application menu.'].filter(Boolean).join(' ');
   } finally {
     if (menuStage) await cleanStage(menuStage);
   }
