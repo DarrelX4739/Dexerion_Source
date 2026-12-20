@@ -400,3 +400,20 @@ test('power comparison requires two positive finite Dex values for the own-basel
     assert.equal(rows[5], 'diagnostic only: mean optimised-vs-Edge reduction (1 scene): 50%');
   }
 });
+
+test('legacy power rejects missing or coerced floors and readings before subtraction', () => {
+  const legacy = (floor, reading) => ({
+    idleBaseline: { medianMW: floor },
+    scenarios: { idle: { edge: { medianMW: 200 }, dexerion: { medianMW: reading } } },
+  });
+  const clean = legacy(100, 160);
+  for (const bad of [null, undefined, false, '100', -1, Infinity]) {
+    for (const invalid of [legacy(bad, 160), legacy(100, bad)]) {
+      const rows = compareOutput(clean, invalid);
+      assert.match(rows[0], /Dex vs own baseline: n\/a .*Dex vs Edge: n\/a/);
+      assert.match(rows[5], /mean withheld/);
+      assert.match(compareOutput(invalid, clean)[0], /Dex vs own baseline: n\/a .*Dex vs Edge: 40%/);
+    }
+  }
+  assert.match(compareOutput(clean, legacy(0, 160))[5], /1 scene\): 20%/);
+});

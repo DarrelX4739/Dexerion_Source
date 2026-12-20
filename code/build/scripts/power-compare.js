@@ -23,7 +23,12 @@ const pct = (before, after) => {
 const att = (doc, scenario, browser) => {
   const p = doc.scenarios[scenario] && doc.scenarios[scenario][browser];
   if (!p) return null;
-  if (doc.idleBaseline) return { value: Math.max(0, r1(p.medianMW - doc.idleBaseline.medianMW)), noise: false };
+  if (doc.idleBaseline) {
+    const floor = doc.idleBaseline.medianMW;
+    // Subtraction would silently turn a missing JSON reading (null) into zero.
+    const valid = Number.isFinite(floor) && floor >= 0 && Number.isFinite(p.medianMW) && p.medianMW >= 0;
+    return { value: valid ? Math.max(0, r1(p.medianMW - floor)) : null, noise: false };
+  }
   return { value: p.attributableMW, noise: Boolean(p.noiseLimited) };
 };
 const rows = scenarios.map((s) => {
