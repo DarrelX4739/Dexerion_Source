@@ -1,0 +1,195 @@
+name: Dexerion QA host preflight
+on:
+  workflow_dispatch:
+    inputs:
+      review_sha:
+        description: Independently reviewed workflow-only child SHA (lowercase)
+        required: true
+        type: string
+      platform:
+        description: Probe one host without building or launching
+        required: true
+        type: choice
+        options: [windows, linux]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: >-
+      github.repository == 'DarrelX4739/Dexerion_Source' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/review/qa-preflight-1522667' &&
+      github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
+      inputs.review_sha == github.sha &&
+      (inputs.platform == 'windows' || inputs.platform == 'linux')
+    runs-on: ${{ inputs.platform == 'windows' && 'windows-2025' || 'ubuntu-22.04' }}
+    timeout-minutes: 8
+    env:
+      DEX_PACKAGE_SOURCE: '1522667a762ba16ca94cf5858c43017d2869dee3'
+      DEX_PACKAGE_WORKFLOW: '.github/workflows/dexerion-qa-preflight.yml'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      REVIEW_SHA: ${{ inputs.review_sha }}
+      PLATFORM: ${{ inputs.platform }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+          path: review
+      - name: Admit hosted dispatch and workflow-only child
+        working-directory: review
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_ARCH -cne 'X64' -or
+              "$env:PLATFORM/$env:RUNNER_OS" -cnotmatch '^(windows/Windows|linux/Linux)$') { throw 'HOST_SCOPE' }
+          if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
+              $env:GITHUB_REF -cne 'refs/heads/review/qa-preflight-1522667' -or
+              $env:REVIEW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:REVIEW_SHA -cne $env:GITHUB_SHA) { throw 'DISPATCH' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'REVIEW_HEAD' }
+          $parent = git show -s '--format=%P' HEAD
+          if ($LASTEXITCODE -ne 0 -or $parent -cne $env:DEX_PACKAGE_SOURCE) { throw 'REVIEW_PARENT' }
+          $base = git show -s '--format=%P' HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $base -cne 'e016e48cd40e4478a8fd2c917ab9e53ca2010607') { throw 'BASE' }
+          $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -cne $env:DEX_PACKAGE_WORKFLOW) { throw 'REVIEW_PATH' }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '1522667a762ba16ca94cf5858c43017d2869dee3'
+          persist-credentials: false
+          path: app
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.24.0'
+          architecture: x64
+          package-manager-cache: false
+      - name: Check exact source and host
+        working-directory: app
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $stageName = 'source'
+          $owned = $null
+          $terminal = $null
+          try {
+            $head = git rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $env:DEX_PACKAGE_SOURCE) { throw 'SOURCE_HEAD' }
+            $tree = git rev-parse 'HEAD^{tree}'
+            if ($LASTEXITCODE -ne 0 -or $tree -cne 'c206534b617593a40ae9a6782ab0290717326b52') { throw 'SOURCE_TREE' }
+            $pins = [ordered]@{
+              'code/build/package-lock.json' = '3f130b1ee21f828ec8dcc33bc22d7527b69b5e27'
+              'code/build/electron-builder.json' = 'e41bcdd84f205d4368957a2605b71df3e604bbc8'
+              'code/build/installer/branded/ci-build.ps1' = 'd5ba23e0e8dbd7e41bdeda8128cb0adf73906582'
+              'code/build/installer/branded/build.cjs' = 'a55b7a6b9cafe89ed34da5c8ca186e4831be6074'
+              '.github/packaging/after-pack.cjs' = '2a7e8bac244a4d4ef6c1474a61874deb95ca1a77'
+              '.github/packaging/linux-installer/build.cjs' = '8b27505ca649a4ba9386388472aca30614470867'
+            }
+            foreach ($entry in $pins.GetEnumerator()) {
+              $blob = git rev-parse ('HEAD:' + $entry.Key)
+              if ($LASTEXITCODE -ne 0 -or $blob -cne $entry.Value) { throw 'SOURCE_PIN' }
+            }
+            $stageName = 'environment'
+            $badEnvironment = @(Get-ChildItem Env: | Where-Object Name -Match '(^NODE_OPTIONS$|^NODE_PATH$|^NODE_EXTRA_CA_CERTS$|^NODE_TLS_REJECT_UNAUTHORIZED$|PROXY|^ELECTRON|^NPM_CONFIG_(ELECTRON|DISTURL|NODEDIR|BUILD_FROM_SOURCE|TARGET|ARCH|PLATFORM|STRICT_SSL|CA|CAFILE|REGISTRY|USERCONFIG|GLOBALCONFIG)$|^SIGNTOOL_PATH$|^USE_SYSTEM_.*(SIGN|RCEDIT)|^CSC_(KEY|LINK)|^WIN_CSC|^DEX_WINDOWS_SIGN)')
+            if ($badEnvironment.Count -ne 0) { throw 'HOST_ENV' }
+            if ($IsWindows) {
+              $stageName = 'node-resolution'
+              $node = Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction Stop
+              $stageName = 'npm-resolution'
+              $npm = Get-Command npm.cmd -CommandType Application -TotalCount 1 -ErrorAction Stop
+              $stageName = 'pwsh-resolution'
+              $shell = Get-Command pwsh.exe -CommandType Application -TotalCount 1 -ErrorAction Stop
+              $stageName = 'node-pair'
+              if ($node.Path -ne (Join-Path (Split-Path -Parent $npm.Path) 'node.exe')) { throw 'NODE_PAIR' }
+              $stageName = 'node-identity'
+              $runtime = & $node.Path -p "process.platform + ' ' + process.arch + ' ' + process.version"
+              if ($LASTEXITCODE -ne 0 -or $runtime -cne 'win32 x64 v24.24.0') { throw 'NODE_IDENTITY' }
+              $stageName = 'temp-local'
+              $tempParent = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+              if ($tempParent -notmatch '^[A-Za-z]:\\' -or $tempParent.Contains('"')) { throw 'TEMP_LOCAL' }
+              $stageName = 'temp-ancestry'
+              $ancestor = Get-Item -LiteralPath $tempParent -ErrorAction Stop
+              while ($null -ne $ancestor) {
+                if (!$ancestor.PSIsContainer -or ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'TEMP_ANCESTRY' }
+                $ancestor = $ancestor.Parent
+              }
+              $stageName = 'temp-collision'
+              $slotRoot = Join-Path $tempParent ('dex-pkg-' + [guid]::NewGuid().ToString('N'))
+              if (Test-Path -LiteralPath $slotRoot) { throw 'TEMP_COLLISION' }
+              $stageName = 'workspace-create'
+              [void](New-Item -ItemType Directory -Path $slotRoot -ErrorAction Stop)
+              $owned = $slotRoot
+              foreach ($d in @('temp','LocalAppData','electron-explicit','tool-cache','npm-cache')) {
+                [void](New-Item -ItemType Directory -Path (Join-Path $owned $d) -ErrorAction Stop)
+              }
+              $stageName = 'cache-isolation'
+              $env:TEMP = Join-Path $owned 'temp'
+              $env:TMP = $env:TEMP
+              $env:LOCALAPPDATA = Join-Path $owned 'LocalAppData'
+              $env:ELECTRON_BUILDER_CACHE = Join-Path $owned 'tool-cache'
+              $env:electron_config_cache = Join-Path $owned 'electron-explicit'
+              $env:npm_config_cache = Join-Path $owned 'npm-cache'
+              $env:npm_config_userconfig = Join-Path $owned 'user.npmrc'
+              $env:npm_config_globalconfig = Join-Path $owned 'global.npmrc'
+              [IO.File]::WriteAllText($env:npm_config_userconfig, '')
+              [IO.File]::WriteAllText($env:npm_config_globalconfig, '')
+              $env:npm_config_registry = 'https://registry.npmjs.org/'
+              $env:npm_config_ignore_scripts = 'true'
+            } else {
+              $stageName = 'linux-runtime'
+              $runtime = & node -p "process.platform + ' ' + process.arch + ' ' + process.version"
+              if ($LASTEXITCODE -ne 0 -or $runtime -cne 'linux x64 v24.24.0') { throw 'NODE_IDENTITY' }
+              $stageName = 'linux-user'
+              if ((id -u) -eq '0' -or $LASTEXITCODE -ne 0) { throw 'ROOT' }
+              $stageName = 'linux-namespaces'
+              & unshare --user --pid --fork true 2>$null
+              if ($LASTEXITCODE -ne 0) { throw 'NAMESPACE' }
+              foreach ($tool in @('tar','sha256sum','bsdtar','xvfb-run','xauth','openbox','xdotool')) {
+                $stageName = 'linux-' + $tool
+                $null = Get-Command $tool -CommandType Application -ErrorAction Stop
+              }
+              $stageName = 'linux-fuse2'
+              $libs = & ldconfig -p
+              if ($LASTEXITCODE -ne 0 -or !($libs -match 'libfuse\.so\.2 .*x86-64')) { throw 'FUSE' }
+            }
+            $terminal = 'PASS'
+          } catch {
+            $terminal = 'HOLD stage=' + $stageName
+          } finally {
+            if ($owned) {
+              try {
+                # Do not recursively remove an unexpected link or foreign tree.
+                $physicalRoot = Get-Item -LiteralPath $owned -ErrorAction Stop
+                if (!$physicalRoot.PSIsContainer -or ($physicalRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'CLEANUP_ROOT' }
+                $links = @(Get-ChildItem -LiteralPath $owned -Force -Recurse -ErrorAction Stop |
+                  Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+                if ($links.Count) { throw 'CLEANUP_LINK' }
+                Remove-Item -LiteralPath $owned -Recurse -Force -ErrorAction Stop
+                if (Test-Path -LiteralPath $owned) { throw 'CLEANUP_INCOMPLETE' }
+              } catch {
+                $terminal = 'HOLD stage=cleanup'
+              }
+            }
+          }
+          Write-Output "DEX_QA_HOST $terminal preflight-only"
+          if ($terminal -cne 'PASS') { exit 1 }
+          $record = [ordered]@{
+            scope = 'host-preflight-only'
+            source = $head
+            tree = $tree
+            review = $env:GITHUB_SHA
+            platform = $env:PLATFORM
+            runner = $env:RUNNER_OS
+            run = $env:GITHUB_RUN_ID
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            runtime = $runtime
+          }
+          $record | ConvertTo-Json | Out-File -LiteralPath ../host-receipt.json -NoClobber -Encoding utf8
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: qa-host-${{ inputs.platform }}-${{ github.run_id }}
+          path: host-receipt.json
+          if-no-files-found: error
+          retention-days: 1
