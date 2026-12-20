@@ -1,16 +1,22 @@
-name: Dexerion QA host preflight
+name: Dexerion QA host and unsigned packages
 on:
   workflow_dispatch:
     inputs:
       review_sha:
-        description: Independently reviewed workflow-only child SHA (lowercase)
+        description: Independently reviewed QA-only child SHA (lowercase)
         required: true
         type: string
       platform:
-        description: Probe one host without building or launching
+        description: Select one hosted platform
         required: true
         type: choice
         options: [windows, linux]
+      operation:
+        description: Host checks alone or an unsigned installer after host checks
+        type: choice
+        required: true
+        default: preflight
+        options: [preflight, package]
 permissions:
   contents: read
 jobs:
@@ -18,17 +24,19 @@ jobs:
     if: >-
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/qa-preflight-1522667' &&
+      github.ref == 'refs/heads/review/qa-package-1522667' &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
       inputs.review_sha == github.sha &&
+      (inputs.operation == 'preflight' || inputs.operation == 'package') &&
       (inputs.platform == 'windows' || inputs.platform == 'linux')
     runs-on: ${{ inputs.platform == 'windows' && 'windows-2025' || 'ubuntu-22.04' }}
-    timeout-minutes: 8
+    timeout-minutes: 35
     env:
       DEX_PACKAGE_SOURCE: '1522667a762ba16ca94cf5858c43017d2869dee3'
       DEX_PACKAGE_WORKFLOW: '.github/workflows/dexerion-qa-preflight.yml'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       REVIEW_SHA: ${{ inputs.review_sha }}
+      OPERATION: ${{ inputs.operation }}
       PLATFORM: ${{ inputs.platform }}
     defaults:
       run:
@@ -36,26 +44,32 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           path: review
-      - name: Admit hosted dispatch and workflow-only child
+      - name: Admit hosted dispatch and QA-only child
         working-directory: review
         run: |
           $ErrorActionPreference = 'Stop'
           if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_ARCH -cne 'X64' -or
               "$env:PLATFORM/$env:RUNNER_OS" -cnotmatch '^(windows/Windows|linux/Linux)$') { throw 'HOST_SCOPE' }
           if ($env:GITHUB_REPOSITORY -cne 'DarrelX4739/Dexerion_Source' -or
-              $env:GITHUB_REF -cne 'refs/heads/review/qa-preflight-1522667' -or
+              $env:GITHUB_REF -cne 'refs/heads/review/qa-package-1522667' -or
               $env:REVIEW_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:REVIEW_SHA -cne $env:GITHUB_SHA) { throw 'DISPATCH' }
+          if ($env:OPERATION -cnotmatch '^(preflight|package)$') { throw 'OPERATION' }
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'REVIEW_HEAD' }
           $parent = git show -s '--format=%P' HEAD
-          if ($LASTEXITCODE -ne 0 -or $parent -cne $env:DEX_PACKAGE_SOURCE) { throw 'REVIEW_PARENT' }
-          $base = git show -s '--format=%P' HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $parent -cne '93557da216286c71774e500def37476fd0c9ec5c') { throw 'REVIEW_PARENT' }
+          $app = git show -s '--format=%P' HEAD~1
+          if ($LASTEXITCODE -ne 0 -or $app -cne $env:DEX_PACKAGE_SOURCE) { throw 'APP_PARENT' }
+          $base = git show -s '--format=%P' HEAD~2
           if ($LASTEXITCODE -ne 0 -or $base -cne 'e016e48cd40e4478a8fd2c917ab9e53ca2010607') { throw 'BASE' }
           $changed = @(git diff-tree --no-commit-id --name-only -r HEAD)
-          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or $changed[0] -cne $env:DEX_PACKAGE_WORKFLOW) { throw 'REVIEW_PATH' }
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 3 -or
+              $changed[0] -cne '.github/qa/linux-package.cjs' -or
+              $changed[1] -cne '.github/qa/windows-archive.cjs' -or
+              $changed[2] -cne $env:DEX_PACKAGE_WORKFLOW) { throw 'REVIEW_PATH' }
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: '1522667a762ba16ca94cf5858c43017d2869dee3'
@@ -66,7 +80,7 @@ jobs:
           node-version: '24.24.0'
           architecture: x64
           package-manager-cache: false
-      - name: Check exact source and host
+      - name: Verify frozen source and host, then optionally package without launch
         working-directory: app
         run: |
           $ErrorActionPreference = 'Stop'
@@ -91,6 +105,11 @@ jobs:
               $blob = git rev-parse ('HEAD:' + $entry.Key)
               if ($LASTEXITCODE -ne 0 -or $blob -cne $entry.Value) { throw 'SOURCE_PIN' }
             }
+            $source = (Get-Location).Path
+            $dirty = @(git status --porcelain '--untracked-files=all')
+            if ($LASTEXITCODE -ne 0 -or $dirty.Count) { throw 'SOURCE_DIRTY' }
+            $out = Join-Path $env:GITHUB_WORKSPACE 'qa-output'
+            [void](New-Item -ItemType Directory -Path $out -ErrorAction Stop)
             $stageName = 'environment'
             $badEnvironment = @(Get-ChildItem Env: | Where-Object Name -Match '(^NODE_OPTIONS$|^NODE_PATH$|^NODE_EXTRA_CA_CERTS$|^NODE_TLS_REJECT_UNAUTHORIZED$|PROXY|^ELECTRON|^NPM_CONFIG_(ELECTRON|DISTURL|NODEDIR|BUILD_FROM_SOURCE|TARGET|ARCH|PLATFORM|STRICT_SSL|CA|CAFILE|REGISTRY|USERCONFIG|GLOBALCONFIG)$|^SIGNTOOL_PATH$|^USE_SYSTEM_.*(SIGN|RCEDIT)|^CSC_(KEY|LINK)|^WIN_CSC|^DEX_WINDOWS_SIGN)')
             if ($badEnvironment.Count -ne 0) { throw 'HOST_ENV' }
@@ -146,6 +165,17 @@ jobs:
               $stageName = 'linux-namespaces'
               & unshare --user --pid --fork true 2>$null
               if ($LASTEXITCODE -ne 0) { throw 'NAMESPACE' }
+              $stageName = 'linux-uid-map'
+              & unshare -Ur true 2>$null
+              if ($LASTEXITCODE -ne 0) { throw 'UID_MAP' }
+              # Reuse release.yml's signed distribution packages on the hosted VM only.
+              if ($env:OPERATION -ceq 'package') {
+                $stageName = 'linux-prerequisites'
+                $null = & sudo -n apt-get update 2>&1
+                if ($LASTEXITCODE -ne 0) { throw 'APT_INDEX' }
+                $null = & sudo -n apt-get install --yes --no-install-recommends libarchive-tools libfuse2 xvfb xauth openbox xdotool 2>&1
+                if ($LASTEXITCODE -ne 0) { throw 'APT_TOOLS' }
+              }
               foreach ($tool in @('tar','sha256sum','bsdtar','xvfb-run','xauth','openbox','xdotool')) {
                 $stageName = 'linux-' + $tool
                 $null = Get-Command $tool -CommandType Application -ErrorAction Stop
@@ -153,6 +183,91 @@ jobs:
               $stageName = 'linux-fuse2'
               $libs = & ldconfig -p
               if ($LASTEXITCODE -ne 0 -or !($libs -match 'libfuse\.so\.2 .*x86-64')) { throw 'FUSE' }
+            }
+            if ($env:OPERATION -ceq 'package') {
+              if ($IsWindows) {
+                # Windows archive validation and unsigned packaging from review 2043885.
+                $stageName = 'dependencies'
+                $build = Join-Path $source 'code/build'
+                $lock = Get-Content -Raw -LiteralPath (Join-Path $build 'package-lock.json') | ConvertFrom-Json -AsHashtable
+                $rootPackage = $lock.packages['']
+                if ($rootPackage.dependencies.Count -ne 1 -or $rootPackage.dependencies['adm-zip'] -cne '0.6.1' -or
+                    $rootPackage.optionalDependencies -or $lock.packages['node_modules/adm-zip'].hasInstallScript -or
+                    $lock.packages['node_modules/adm-zip'].dependencies -or $lock.packages['node_modules/adm-zip'].optionalDependencies) { throw 'RUNTIME_DEPS' }
+                foreach ($entry in $lock.packages.GetEnumerator()) {
+                  if ($entry.Key -and ($entry.Value.resolved -cnotmatch '^https://registry\.npmjs\.org/' -or $entry.Value.integrity -cnotmatch '^sha512-')) { throw 'LOCK_ORIGIN' }
+                }
+                Push-Location -LiteralPath $build
+                try {
+                  $silentNpm = @(& $npm.Path ci '--include=dev' --ignore-scripts --no-audit --no-fund 2>&1)
+                  if ($LASTEXITCODE -ne 0) { throw 'LOCKED_NPM' }
+                } finally { Pop-Location }
+                $stageName = 'archive-guard'
+                $guard = Join-Path $owned 'archive-guard.cjs'
+                $guardText = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'review/.github/qa/windows-archive.cjs'))
+                [IO.File]::WriteAllText($guard, $guardText.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+                if ((Get-FileHash -LiteralPath $guard -Algorithm SHA256).Hash -ne '7b4211d789d4e9f54037517cb433fa7ed159c5f7eb7a4f8327d1a18df7aedf96') { throw 'GUARD_BYTES' }
+                $env:DEX_ARCHIVE_SLOT_ROOT = $owned
+                $env:DEX_ARCHIVE_BUILD = $build
+                $env:DEX_ARCHIVE_SLOT = 'A'
+                $env:DEX_ARCHIVE_PWSH = $shell.Path
+                $env:NODE_OPTIONS = '--require "' + $guard.Replace('\','/') + '"'
+                $output = Join-Path $owned 'stage'
+                $stageName = 'package-build'
+                try {
+                  $discardedBuildLog = @(& $shell.Path -NoLogo -NoProfile -NonInteractive -File (Join-Path $build 'installer/branded/ci-build.ps1') -SourceDirectory $source -SourceCommit $env:DEX_PACKAGE_SOURCE -ToolingCommit $env:DEX_PACKAGE_SOURCE -OutputDirectory $output 2>&1)
+                  if ($LASTEXITCODE -ne 0) { throw 'UNSIGNED_BUILD' }
+                } finally { Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue }
+                $stageName = 'receipt'
+                $evidence = @(& $node.Path $guard verify-receipt 2>&1)
+                if ($LASTEXITCODE -ne 0 -or $evidence.Count -ne 1 -or $evidence[0] -isnot [string] -or $evidence[0] -cne 'DEX_ELECTRON_ARCHIVE_ATTESTED_A') { throw 'ELECTRON_ARCHIVE' }
+                $receipt = Get-Content -Raw -LiteralPath (Join-Path $output 'build-provenance.json') | ConvertFrom-Json -AsHashtable
+                $setupFile = Join-Path $output 'Dexerion-Setup-Branded.exe'
+                if ($receipt.platform -cne 'windows-x64' -or $receipt.sourceCommit -cne $env:DEX_PACKAGE_SOURCE -or
+                    $receipt.toolingCommit -cne $env:DEX_PACKAGE_SOURCE -or $receipt.electron -cne '44.11.6' -or
+                    $receipt.electronBuilder -cne '26.15.3' -or $receipt.artifact -cne 'Dexerion-Setup-Branded.exe' -or
+                    $receipt.windowsSignatures.setup.status -cne 'NotSigned' -or
+                    $receipt.artifactSha256 -cnotmatch '^[a-f0-9]{64}$' -or $receipt.stockNsisSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                    $receipt.appExeSha256 -cnotmatch '^[a-f0-9]{64}$' -or $receipt.appAsarSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                    $receipt.installerXamlSha256 -cnotmatch '^[a-f0-9]{64}$' -or $receipt.checkedApplicationFiles.Count -ne 12 -or
+                    (Get-FileHash -LiteralPath $setupFile -Algorithm SHA256).Hash.ToLowerInvariant() -cne $receipt.artifactSha256) { throw 'PACKAGE_RECEIPT' }
+
+                $receipt.sourceTree = $tree
+                $receipt.reviewCommit = $env:GITHUB_SHA
+                $receipt.run = $env:GITHUB_RUN_ID
+                $receipt.scope = 'unsigned package only'
+                $receipt.updateEnrolled = $false
+                $receipt.electronZipSha256 = 'bad2e25648b1365c48a22dab323db22bf5147891ddc0be1ff3ca08234d28d8f9'
+                Copy-Item -LiteralPath $setupFile -Destination $out
+                Copy-Item -LiteralPath ($setupFile + '.sha256') -Destination $out
+                $receipt | ConvertTo-Json -Depth 6 | Out-File -LiteralPath (Join-Path $out 'build-provenance.json') -NoClobber -Encoding utf8
+              } else {
+                $stageName = 'linux-package'
+                $helper = Join-Path $env:GITHUB_WORKSPACE 'review/.github/qa/linux-package.cjs'
+                if ((Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -ne 'f5a70cb20a1ef5ea9a18da1a88aafdab19334cbbd00de40c85fa278f2a40c2c9') { throw 'LINUX_HELPER' }
+                $null = & node $helper 2>&1
+                if ($LASTEXITCODE -ne 0) { throw 'LINUX_BUILD' }
+              }
+              $stageName = 'output'
+              $name = if ($IsWindows) { 'Dexerion-Setup-Branded.exe' } else { 'Dexerion-Setup-Linux-x64.run' }
+              $meta = Get-Content -Raw -LiteralPath (Join-Path $out 'build-provenance.json') | ConvertFrom-Json -AsHashtable
+              $file = Join-Path $out $name
+              $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($meta.schemaVersion -ne 1 -or $meta.scope -cne 'unsigned package only' -or
+                  $meta.electron -cne '44.11.6' -or $meta.electronBuilder -cne '26.15.3' -or
+                  $meta.appAsarSha256 -cnotmatch '^[a-f0-9]{64}$' -or
+                  $meta.updateEnrolled -isnot [bool] -or $meta.sourceCommit -cne $head -or $meta.sourceTree -cne $tree -or
+                  $meta.toolingCommit -cne $head -or $meta.reviewCommit -cne $env:GITHUB_SHA -or
+                  $meta.run -cne $env:GITHUB_RUN_ID -or $meta.artifact -cne $name -or
+                  $meta.platform -cne ($env:PLATFORM + '-x64') -or $meta.appVersion -cne '1.0.0' -or
+                  $meta.artifactBytes -ne (Get-Item -LiteralPath $file).Length -or
+                  $meta.artifactSha256 -cne $hash -or $meta.updateEnrolled -ne $false -or
+                  $meta.lockSha256 -cne (Get-FileHash code/build/package-lock.json -Algorithm SHA256).Hash.ToLowerInvariant() -or
+                  (Get-Content -Raw -LiteralPath ($file + '.sha256')).TrimEnd() -cne ($hash + '  ' + $name)) { throw 'OUTPUT' }
+              $items = @(Get-ChildItem -LiteralPath $out -Force)
+              if ($items.Count -ne 3 -or @($items | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) { throw 'OUTPUT_FILES' }
+            } else {
+              if (@(Get-ChildItem -LiteralPath $out -Force).Count) { throw 'UNEXPECTED_OUTPUT' }
             }
             $terminal = 'PASS'
           } catch {
@@ -173,7 +288,7 @@ jobs:
               }
             }
           }
-          Write-Output "DEX_QA_HOST $terminal preflight-only"
+          Write-Output "DEX_QA $terminal operation=$env:OPERATION"
           if ($terminal -cne 'PASS') { exit 1 }
           $record = [ordered]@{
             scope = 'host-preflight-only'
@@ -186,10 +301,17 @@ jobs:
             attempt = $env:GITHUB_RUN_ATTEMPT
             runtime = $runtime
           }
-          $record | ConvertTo-Json | Out-File -LiteralPath ../host-receipt.json -NoClobber -Encoding utf8
+          $record | ConvertTo-Json | Out-File -LiteralPath (Join-Path $out 'host-receipt.json') -NoClobber -Encoding utf8
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: qa-host-${{ inputs.platform }}-${{ github.run_id }}
-          path: host-receipt.json
+          name: qa-${{ inputs.operation }}-${{ inputs.platform }}-${{ github.run_id }}
+          path: |
+            qa-output/host-receipt.json
+            qa-output/build-provenance.json
+            qa-output/Dexerion-Setup-Branded.exe
+            qa-output/Dexerion-Setup-Branded.exe.sha256
+            qa-output/Dexerion-Setup-Linux-x64.run
+            qa-output/Dexerion-Setup-Linux-x64.run.sha256
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
