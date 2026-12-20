@@ -61,7 +61,7 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
   // Launch only once Electron has agreed to close all windows (including
   // beforeunload prompts). Hold graceful exit until the OS accepts the
   // verified updater process; the native wizard waits for this PID to exit.
-  function handoff(prepared, expiresAt) {
+  async function handoff(prepared, expiresAt) {
     const attempt = restart = { id: ++nextRestart, state: 'pending' };
     let timeout, requested = false, launching = false;
     const cleanup = () => fs.rm(prepared.dir, { recursive: true, force: true }).catch(() => {});
@@ -132,7 +132,18 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
     app.on('will-quit', onQuit);
     timeout = setTimeout(cancel, 90000);
     timeout.unref?.();
-    app.quit();
+    try {
+      app.quit();
+    } catch {
+      // Once will-quit has taken ownership, only it may clean up the payload.
+      if (!launching) {
+        disarm();
+        restart = undefined;
+        await cleanup();
+        return false;
+      }
+    }
+    return true;
   }
 
   async function checkAndOffer(win, manual = false) {
@@ -158,7 +169,8 @@ function createUpdater({ app, profile, info, platform = process.platform + '-' +
         return { state:'dismissed' };
       }
       prompt.close();
-      handoff(prepared, update.expiresAt);
+      // The prompt has already closed. A failed quit is not a user dismissal.
+      if (!await handoff(prepared, update.expiresAt)) return { state: 'error' };
       hold = true;
       return { state: 'restarting', ...restartStatus() };
     } catch (error) {
