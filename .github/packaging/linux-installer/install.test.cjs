@@ -243,3 +243,44 @@ test('Linux Setup Finish preserves a missing-menu warning when launch fails', as
   assert.deepEqual(await run({ warning: installerWarning, checked: false }),
     { text: installerWarning, checked: false, launches: 0, closes: 1, detached: 0 });
 });
+
+test('a failed executable replacement preserves the previous icon and retries cleanly', async t => {
+  const config = await fixture(t);
+  const { executable } = await install(config);
+  const icon = path.join(config.destination, 'Dexerion.png');
+  const profile = path.join(config.home, 'browser-profile');
+  await fs.writeFile(profile, 'saved data');
+  const tracked = [executable, shortcut(config), profile, path.join(config.destination, '.dexerion-setup'), icon];
+  const snapshot = () => Promise.all(tracked.map(file => fs.readFile(file, 'utf8')));
+  const before = await snapshot();
+  await fs.writeFile(config.payload, 'new executable');
+  await fs.writeFile(config.logo, 'new icon');
+  const rename = fs.rename;
+  const fault = t.mock.method(fs, 'rename', async (src, dest) => {
+    if (dest === executable) throw Object.assign(Error('busy'), { code: 'EBUSY' });
+    return rename(src, dest);
+  });
+  await assert.rejects(install({ ...config, updateOnly: true }), { code: 'EBUSY' });
+  fault.mock.restore();
+  assert.deepEqual(await snapshot(), before);
+  assert.ok(!(await fs.readdir(config.destination)).some(name => name.startsWith('.dexerion-stage-')));
+  assert.equal((await install({ ...config, updateOnly: true })).warning, '');
+  assert.deepEqual(await snapshot(), ['new executable', ...before.slice(1, 4), 'new icon']);
+});
+
+test('a failed icon refresh keeps the old icon and reports the committed update', async t => {
+  const config = await fixture(t);
+  const { executable } = await install(config);
+  const icon = path.join(config.destination, 'Dexerion.png');
+  await fs.writeFile(config.payload, 'new executable');
+  await fs.writeFile(config.logo, 'new icon');
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', async (src, dest) => {
+    if (dest === icon) throw Error('busy');
+    return rename(src, dest);
+  });
+  const result = await install({ ...config, updateOnly: true });
+  assert.match(result.warning, /could not refresh its icon/);
+  assert.equal(await fs.readFile(executable, 'utf8'), 'new executable');
+  assert.equal(await fs.readFile(icon, 'utf8'), 'image bytes');
+});
