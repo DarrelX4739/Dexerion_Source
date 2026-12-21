@@ -12,7 +12,8 @@ function stage(build,dest){
   }
   fs.copyFileSync(p.join(build,'e2e/app.js'),p.join(dest,'original.cjs'));
   fs.copyFileSync(p.join(__dirname,'launch.cjs'),p.join(dest,'app.js'));
-  fs.writeFileSync(p.join(dest,'playwright.config.js'),"module.exports={testDir:'.',workers:1,timeout:300000,retries:0,expect:{timeout:15000},use:{trace:'off'},reporter:'json'};\n");
+  for(const f of ['reporter.cjs','tour.cjs']) fs.copyFileSync(p.join(__dirname,f),p.join(dest,f));
+  fs.writeFileSync(p.join(dest,'playwright.config.js'),"module.exports={testDir:'.',workers:1,timeout:300000,retries:0,expect:{timeout:15000},use:{trace:'off'},reporter:[['json'],['./reporter.cjs']]};\n");
 }
 function summarize(doc){
   const expected=names.flatMap(n=>Array(n==='site-permissions'?2:1).fill(n+'.spec.js')).sort();

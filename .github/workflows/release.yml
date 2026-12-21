@@ -1,4 +1,4 @@
-name: Linux first install and cold relaunch QA 2026-12-21
+name: Linux installed capture and diagnostics QA 2026-12-21
 on:
   workflow_dispatch:
     inputs:
@@ -18,7 +18,7 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.event.repository.private == false &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/review/linux-cold-854d834-20261221' &&
+      github.ref == 'refs/heads/review/linux-capture-854d834-20261221' &&
       inputs.review_sha == github.sha
     runs-on: ubuntu-22.04
     timeout-minutes: 50
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
           path: review
       - name: Verify workflow, parent and standard runner
@@ -43,10 +43,12 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" == github-hosted/Linux/X64 && "$EUID" != 0 ]]
-          [[ "$GITHUB_REF" == refs/heads/review/linux-cold-854d834-20261221 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == refs/heads/review/linux-capture-854d834-20261221 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$REVIEW_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$REVIEW_SHA" ]]
           [[ "$REVIEW_TREE" =~ ^[a-f0-9]{40}$ && "$(git rev-parse 'HEAD^{tree}')" == "$REVIEW_TREE" ]]
-          [[ "$(git show -s --format=%P HEAD)" == "$APP_SHA" && "$(git rev-parse 'HEAD^1^{tree}')" == "$APP_TREE" ]]
+          [[ "$(git show -s --format=%P HEAD)" == 2a90c111bcc8e398ab3860905eba12d35106a585 ]]
+          [[ "$(git rev-parse 'HEAD^1^{tree}')" == 7d60f9a25629791ea34d52a9a33995e288586a3c ]]
+          [[ "$(git show -s --format=%P HEAD^)" == "$APP_SHA" && "$(git rev-parse 'HEAD~2^{tree}')" == "$APP_TREE" ]]
           git diff --quiet HEAD^ HEAD -- . ':!.github/qa/cold' ':!.github/workflows/release.yml'
           git status --porcelain | diff - /dev/null
           for tool in python3 Xvfb xvfb-run xauth gio unshare jq; do command -v "$tool" >/dev/null; done
@@ -75,21 +77,24 @@ jobs:
       - name: Build exact unenrolled QA app and wrapper
         working-directory: app
         run: bash ../review/.github/qa/cold/build.sh
-      - name: Install from clean home, check desktop cold launch and run installed Playwright
+      - name: Install, cold launch, capture and test installed browser
+        id: qa
         run: |
           set -euo pipefail
-          bash review/.github/qa/cold/run.sh hosted app "$RUNNER_TEMP/Dexerion-QA-854d834.run" "$RUNNER_TEMP/qa" "$RUNNER_TEMP/xclient"
-          cd "$RUNNER_TEMP/qa/evidence"
+          bash review/.github/qa/cold/run.sh hosted app "$RUNNER_TEMP/Dexerion-QA-854d834.run" "$RUNNER_TEMP/qa" "$RUNNER_TEMP/xclient" >"$RUNNER_TEMP/qa-private.log" 2>&1
+      - name: Collect bounded receipts and synthetic frames
+        id: receipts
+        if: always() && (steps.qa.outcome == 'success' || steps.qa.outcome == 'failure')
+        run: |
+          set -euo pipefail
+          python3 -B review/.github/qa/cold/export.py "$RUNNER_TEMP/qa"
+          cd "$RUNNER_TEMP/qa/safe"
           sha256sum --check SHA256SUMS
-          jq -n --arg review "$REVIEW_SHA" --arg tree "$REVIEW_TREE" --arg run "$GITHUB_RUN_ID" \
-            '{review:$review,reviewTree:$tree,run:$run,scope:"unsigned QA only, Xvfb and synthetic profiles"}' > run.json
-          sha256sum run.json >> SHA256SUMS
-          ln "$RUNNER_TEMP/Dexerion-QA-854d834.run" .
-          sha256sum Dexerion-QA-854d834.run >> SHA256SUMS
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always() && steps.receipts.outcome == 'success'
         with:
-          name: cold-854d834-${{ github.run_id }}
-          path: ${{ runner.temp }}/qa/evidence/
+          name: capture-854d834-${{ github.run_id }}
+          path: ${{ runner.temp }}/qa/safe/
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
