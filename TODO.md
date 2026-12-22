@@ -2,21 +2,38 @@
 
 ## Release candidate checklist — HOLD
 
-This section tracks the exact application candidate `854d834a311741c6dbd2f3d4154d3f6958a323fd`. The Windows QA artifact was built from workflow revision `7089520fc83cb052ac41c5a7c26658a7b87e6c83`; a documentation commit on this branch does not rebuild or qualify the browser.
+Current app and tooling `70d46ba4baf310747de845b6126f70f0045477c0`, tree `461b2797936e28bba796ca77a4726e3e4bf5712a`. Documentation on this review branch does not build or qualify an installer.
+
+**Owner actions in order**
+
+1. Retain the one-day unsigned QA ZIP privately and compare both hashes below. Keep it out of release and updater channels.
+2. Approve the corrected app for signed rebuild and arrange the existing restricted Windows signer, publisher pin and timestamp service. Require a signed-build receipt before any client acceptance.
+3. Provide clean authorized Windows 10 and 11 x64 snapshots for both Finish paths and a physical desktop for media and hardware checks.
+4. Authorize the independent update signer, private staging capability and exact enrolled baseline and newer signed target. Keep live AI deferred until the isolated test provider is approved.
+5. Review all outstanding gates and approve any future release separately.
 
 | Area | Verified | Still open |
 | --- | --- | --- |
-| Windows | Unsigned QA artifact built and checked; 20 offline checks passed | Trusted signing, native Windows 10/11 install and relaunch, live signed staging update and recovery |
-| Linux | Exact package installed and relaunched on Ubuntu; six of eight installed-browser checks passed | About and Library in Settings timed out; diagnose and pass all eight against the final package |
+| Windows | Corrected unsigned x64 Setup and embedded payload verified. Offline results below | Trusted signing, native Windows 10/11 install and relaunch, live signed staging update and recovery |
+| Linux | Clean graphical Setup, checked Finish, desktop-entry cold relaunch and 8/8 installed checks passed on hosted Ubuntu x64 | Repeat on any changed shipping package. Physical desktop and hardware media coverage remain separate. |
 | Live AI | Not run; offline checks do not count as live acceptance | Approved live-provider setup and installed-browser tool-call acceptance |
 
-### Linux: rerun the installed-browser checks
+### Linux installed-browser checks · 22 December 2026
 
-- [ ] Start from the [diagnostic run](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50723262972) and its pinned [QA branch](https://github.com/DarrelX4739/Dexerion_Source/tree/review/linux-capture-854d834-20261221). Record the source, exact archive/checksum, workflow revision, and desktop image separately.
-- [ ] On a clean graphical Ubuntu test desktop, install the exact package with a disposable profile; keep Chromium's normal sandbox enabled. Cold-launch from the installed entry, quit fully, then relaunch independently.
-- [ ] From a fresh browser session, open Settings through browser chrome. Check that the Settings view is visible and interactive; click **About** and verify the version/build section. Repeat with **Library** and verify its section renders and responds. The prior direct Settings route passed, and one failed path reached the Settings URL; neither proves the embedded section became usable.
-- [ ] If either times out, capture the active URL, visible view/section, screenshot, and sanitized browser/runner logs at the failure point. Distinguish a test readiness/selector problem from an application defect before changing anything. Do not count direct navigation as a substitute for clicking through the UI.
-- [ ] Rerun all eight installed checks on the final pinned artifact and retain per-case results. Reverify a clean install and cold relaunch if the package changes.
+- [x] [Original 6/8](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50723262972) and [focused reproduction 0/2](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50960492624) retained. The menu reached fully loaded Settings. Both polls looked for fragments after Settings had expanded its links to absolute URLs.
+- [x] [Historical app 854d834 verification 8/8](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50961948648) on workflow 39cfc9134bb26354c4e31e8ee09a53223f43bdaa, tree b0bb1559657107001b4a69a60efa53db538d7cd1. Application unchanged. Hosted Ubuntu 22.04 x64 Xvfb, normal sandbox, synthetic profiles. Clean graphical install, checked Finish, full process exit and independent desktop-entry launch restored the local tab and profile sentinel.
+- [x] Browser menu → Settings → About matched release and engine labels. Library and Privacy clicks reached all six destinations. No skips or retries.
+- [x] Fresh QA package SHA-256 values
+  - Wrapper `4045e2c705482211065abbcc9cc0e9e1e5db45fa7dac0fbb4c2473a0239d0ac4`
+  - AppImage `762178533c0c2f01a5dcecdb4e492eed087f8e1af8a799a6211ceba31a8b80ba`
+  - ASAR `ab426f4cdb28ecf15f062229d788966e9fb1b42e9bae194780368ffa0d16c2db`
+- [x] The [selector-only run](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50961297942) passed 7/8. A subsequent Settings choice was dropped at Saved Sessions. The 854d834 pass above waited for the 350 ms duplicate-command window to clear. It does not establish rapid repeated choice behavior.
+- [x] Current review candidate `70d46ba4baf310747de845b6126f70f0045477c0`, tree `461b2797936e28bba796ca77a4726e3e4bf5712a`, distinguishes explicit Settings menu choices from duplicate shortcuts. [50962536437](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50962536437) on `5812314df2296976672f465468c45fedc308faaf` passed clean Setup, checked Finish, independent cold launch and all eight installed cases without the cadence wait. No skips or retries. Two same-tick selections were verified in the dispatcher fixture. No exact inter-click timing claimed for this installed run.
+  - Wrapper `9635098bddd1e3f306c43caf43fa7538e8dafcf81eb0252a3d21a1546b865f06`
+  - AppImage `dafad36970e989f9cf6c304657dadfd7b3ad45ef387c9473814df4d949cea85b`
+  - ASAR `ac6b98d5b2cb7afb3d47005cc499027b849401c34a5536ac2465f9d0486ce8e1`
+- [ ] Qualify signed Windows and signed staging from the corrected revision. Prior package results remain specific to the original app.
+- [ ] Repeat on any changed final package. Verify actual desktop integration, uninstall with profile preservation, hardware playback, capture and PiP separately. Permission fixtures do not exercise hardware.
 
 ### Live AI: verify actual tool calls in the installed browser
 
@@ -31,7 +48,22 @@ This section tracks the exact application candidate `854d834a311741c6dbd2f3d4154
 
 ### 1. Correct Windows download
 
-Use the retained private Library copy of the following artifact.
+**Current unsigned QA only.** [Host preflight 50964020895](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50964020895) and [packaging 50964224679](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50964224679) passed on standard hosted Windows Server. No installer was run.
+
+- [Actions artifact 17507807950](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50964224679/artifacts/17507807950) named `qa-package-windows-50964224679`, scheduled expiry `2026-12-23T03:36:00Z`
+- Review `33c2dc219b567f60d425af40aaafbf7a06383dce`, tree `72c010cc9ff1ca733addc00d79f9ce856ddf587d`
+- ZIP (128,588,604 bytes) SHA-256 `ad64a18be16022a043e3941364212fb872d685caa8f1725dbd1b22973943287e`
+- `Dexerion-Setup-Branded.exe` v1.0.0 (128,584,192 bytes) SHA-256 `4c18a5a748e0ac51f34cab709b548c563b5adeb8bf447724302841fa2f244539`
+- Browser SHA-256 `bca220a855a245b6c207476459124fd8232c0b1e01c5c3056f62c0870d7e3e28`
+- ASAR SHA-256 `af03886ecbd091c89f3fb2927f091899630ba4732c6db864ab68c7d892f743dd`
+- [x] Downloaded and checked archive, Setup, inner NSIS, browser and source content. All three executables reported NotSigned. No update enrollment.
+- [x] [Independent extraction and recovery](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50964996139) passed 27/27 offline checks using the extracted app, actual installer bytes and synthetic responses. This includes refusal, cancellation, digest and length failures, interruption, clean retry and pre-install recovery. No live manifest, installer execution or rollback. The 297 archive members include 278 source files. Only browser.js and shell.js differed from the historical Windows archive.
+- [x] Hosted sandboxed Chromium updater renderer fixture passed at 900 and 480 px with synthetic IPC. The local launcher failed on missing Playwright Chromium and incompatible host sandbox. Local source checks passed 64/64 plus 13/13 Windows policy tests. Counts overlap shipped-code coverage. Signing and live tests are still NOT RUN.
+- [ ] Verify any retained copy using `Get-FileHash -Algorithm SHA256`. Stop on either mismatch. Never substitute Latest or an older installer.
+
+#### Historical only — 854d834
+
+The previous private Library copy and identifiers below are historical. Do not use them for current QA.
 
 - [GitHub Actions run 50686175089](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50686175089)
 - [Artifact 17390710398](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50686175089/artifacts/17390710398)
@@ -55,12 +87,12 @@ Use the retained private Library copy of the following artifact.
 94f28cfd331ae2b3a383439d5d97734c0f28aac6e773a1964db86f94fdd7df1e
 ```
 
-- [ ] Verify the Library copy using `Get-FileHash -Algorithm SHA256` or the supplied offline verifier.
+For historical comparison only, use `Get-FileHash -Algorithm SHA256` with the historical hashes above. The current verifier rejects this older package.
 - [ ] Stop if either hash differs.
 - [ ] Avoid the historical public Latest link and `Main_Exe_Dexerion.exe`.
 - [ ] Preserve the original ZIP and its provenance receipts.
 
-The diagnostic ZIP and embedded EXE hashes were independently verified. The original GitHub artifact expired on December 21, 2026 at 22:07 UTC; use the owner's retained verified copy for private QA.
+The diagnostic ZIP and embedded EXE hashes were independently verified. The original GitHub artifact expired on December 21, 2026 at 22:07 UTC; the retained copy is for historical comparison only.
 
 **This package is unsigned and update-disabled. Do not distribute it as production software or use it for signed acceptance.**
 
@@ -68,7 +100,7 @@ The diagnostic ZIP and embedded EXE hashes were independently verified. The orig
 
 - [ ] Authorize an existing publicly trusted Windows code-signing provider and isolated signing environment.
 - [ ] Use the approved non-exportable hardware-backed signing identity.
-- [ ] Follow the pinned [Windows signing operator guide](https://github.com/DarrelX4739/Dexerion_Source/blob/854d834a311741c6dbd2f3d4154d3f6958a323fd/docs/WINDOWS_SIGNING.md).
+- [ ] Follow the pinned [Windows signing operator guide](https://github.com/DarrelX4739/Dexerion_Source/blob/70d46ba4baf310747de845b6126f70f0045477c0/docs/WINDOWS_SIGNING.md).
 - [ ] Configure the approved public selectors in the restricted signing environment.
 
 | Configuration | Purpose |
