@@ -30,7 +30,7 @@ if (root/'diagnostics.json').exists():
     require(d['exit']==meta['suiteExit'],'status')
     write('diagnostics.json',d)
 else:
-    write('diagnostics.json',dict(exit=meta['suiteExit'],noCases=True,setup=True,partial=True,rows=[],expected=2))
+    write('diagnostics.json',dict(exit=meta['suiteExit'],noCases=True,setup=True,partial=True,rows=[],expected=8))
 if (out/'package.json').exists():
     pkg=json.loads(load(out/'package.json'))
     require(pkg['source']==SOURCE and pkg['tree']==TREE and pkg['asar']==ASAR,'app')

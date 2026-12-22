@@ -29,7 +29,7 @@ module.exports=async function observe(app,win,label,phase){
      try{
       v.dom=await Promise.race([wc.executeJavaScript(`(()=>{
        const s=document.querySelector('.settings-links');
-       const section=id=>{const el=document.getElementById(id);return {link:!!s?.querySelector('a[href="#'+id+'"]'),exists:!!el,shown:!!el?.getClientRects().length}};
+       const section=id=>{const el=document.getElementById(id);return {canonical:[...(s?.querySelectorAll('a')||[])].some(a=>['dexerion://settings#'+id,'dexerion://settings/#'+id].includes(a.getAttribute('href'))),link:!!s?.querySelector('a[href="#'+id+'"]'),exists:!!el,shown:!!el?.getClientRects().length}};
        return {ready:document.readyState,hidden:document.hidden,links:s?.children.length||0,
         about:section('about'),library:section('library-tools'),hasTitle:!!document.title,
         settingsTitle:/settings/i.test(document.title),err:!!document.querySelector('#main-frame-error'),

@@ -1,5 +1,6 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
+const settingsSection = require('./settings-section');
 const fs = require('node:fs/promises');
 const { launchDexerion } = require('./app');
 const { clickOption } = require('./options-menu-fixture');
@@ -22,18 +23,18 @@ test('installed release label agrees in the browser menu and About', async () =>
     }, { timeout: 25000 });
     await test.step('open Settings and choose its About section', async () => {
       expect(await clickOption(app, 'settings')).toBe(true);
-      await expect.poll(() => app.evaluate(async ({BrowserWindow}) => {
+      await expect.poll(() => app.evaluate(async ({BrowserWindow}, selector) => {
         const view = BrowserWindow.getAllWindows().flatMap(w=>w.contentView.children).find(v =>
           v.getVisible() && /^dexerion:\/\/settings(?:[/?#]|$)/.test(v.webContents?.getURL() || ''));
         return view && await view.webContents.executeJavaScript(`(() => {
-          const section = document.querySelector('.settings-links a[href="#about"]');
+          const section = document.querySelector(${JSON.stringify(selector)});
           if(!section) return false;
           const index=section.closest('details');
           if(index&&!index.open) index.querySelector('summary').click();
           section.click();
           return true;
         })()`);
-      })).toBe(true);
+      }, settingsSection('about'))).toBe(true);
       await expect.poll(() => app.evaluate(({webContents}) => {
         const page = webContents.getAllWebContents().find(w => /^dexerion:\/\/settings(?:[/?#]|$)/.test(w.getURL()));
         return page && !page.isLoadingMainFrame() ? page.mainFrame.executeJavaScript(`[

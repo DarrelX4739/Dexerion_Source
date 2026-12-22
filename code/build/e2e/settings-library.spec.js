@@ -1,5 +1,6 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
+const settingsSection = require('./settings-section');
 const fs = require('node:fs/promises');
 const { launchDexerion } = require('./app');
 const { optionsEval, clickOption } = require('./options-menu-fixture');
@@ -31,7 +32,7 @@ test('Settings exposes the library and privacy destinations removed from Options
       },[expression,click]);
     }
     const section = (id,url) => `(async () => {
-      const nav=document.querySelector(${JSON.stringify('.settings-links a[href="#'+id+'"]')});
+      const nav=document.querySelector(${JSON.stringify(settingsSection(id))});
       if(!nav)return false;
       const details=nav.closest('details');
       if(!details.open)details.querySelector('summary').click();
@@ -48,7 +49,7 @@ test('Settings exposes the library and privacy destinations removed from Options
       await expect.poll(() => optionsEval(app,'Boolean(document.querySelector(\'[data-m="settings"]\'))')).toBe(true);
       expect(await clickOption(app,'settings')).toBe(true);
       await expect.poll(active).toMatch(/^dexerion:\/\/settings\/?$/);
-      await expect.poll(() => readSettings('Boolean(document.querySelector(".settings-links a[href=\\"#library-tools\\"]"))')).toBe(true);
+      await expect.poll(() => readSettings(`Boolean(document.querySelector(${JSON.stringify(settingsSection(id))}))`)).toBe(true);
       await expect.poll(() => readSettings(section(id,url),true)).toBe(true);
       await expect.poll(active).toMatch(new RegExp('^'+url+'/?$'));
     }

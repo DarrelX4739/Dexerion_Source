@@ -6,9 +6,12 @@ const names=['appimage-smoke','navigation','release-about','settings-library',
 function stage(build,dest){
   fs.mkdirSync(dest);
   fs.symlinkSync(p.resolve(build,'node_modules'),p.join(dest,'node_modules'),'dir');
-  for (const file of ['options-menu-fixture.js','trusted-view-input.js','popup-window-fixture.js',
+  const revised=['settings-section.js','release-about.spec.js','settings-library.spec.js'];
+  for (const file of [...revised,'options-menu-fixture.js','trusted-view-input.js','popup-window-fixture.js',
         ...names.map(n=>n+'.spec.js')]) {
-    fs.copyFileSync(p.join(file==='navigation.spec.js'?__dirname:p.join(build,'e2e'),file),p.join(dest,file));
+    const source=revised.includes(file) ? p.resolve(__dirname,'../../../code/build/e2e')
+      : file==='navigation.spec.js' ? __dirname : p.join(build,'e2e');
+    fs.copyFileSync(p.join(source,file),p.join(dest,file));
   }
   fs.copyFileSync(p.join(build,'e2e/app.js'),p.join(dest,'original.cjs'));
   fs.copyFileSync(p.join(__dirname,'launch.cjs'),p.join(dest,'app.js'));
