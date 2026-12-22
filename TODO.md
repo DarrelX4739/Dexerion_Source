@@ -1,5 +1,206 @@
 # Dexerion TODO
 
+## Release candidate checklist — HOLD
+
+This section tracks the exact application candidate `854d834a311741c6dbd2f3d4154d3f6958a323fd`. The Windows QA artifact was built from workflow revision `7089520fc83cb052ac41c5a7c26658a7b87e6c83`; a documentation commit on this branch does not rebuild or qualify the browser.
+
+| Area | Verified | Still open |
+| --- | --- | --- |
+| Windows | Unsigned QA artifact built and checked; 20 offline checks passed | Trusted signing, native Windows 10/11 install and relaunch, live signed staging update and recovery |
+| Linux | Exact package installed and relaunched on Ubuntu; six of eight installed-browser checks passed | About and Library in Settings timed out; diagnose and pass all eight against the final package |
+| Live AI | Not run; offline checks do not count as live acceptance | Approved live-provider setup and installed-browser tool-call acceptance |
+
+### Linux: rerun the installed-browser checks
+
+- [ ] Start from the [diagnostic run](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50723262972) and its pinned [QA branch](https://github.com/DarrelX4739/Dexerion_Source/tree/review/linux-capture-854d834-20261221). Record the source, exact archive/checksum, workflow revision, and desktop image separately.
+- [ ] On a clean graphical Ubuntu test desktop, install the exact package with a disposable profile; keep Chromium's normal sandbox enabled. Cold-launch from the installed entry, quit fully, then relaunch independently.
+- [ ] From a fresh browser session, open Settings through browser chrome. Check that the Settings view is visible and interactive; click **About** and verify the version/build section. Repeat with **Library** and verify its section renders and responds. The prior direct Settings route passed, and one failed path reached the Settings URL; neither proves the embedded section became usable.
+- [ ] If either times out, capture the active URL, visible view/section, screenshot, and sanitized browser/runner logs at the failure point. Distinguish a test readiness/selector problem from an application defect before changing anything. Do not count direct navigation as a substitute for clicking through the UI.
+- [ ] Rerun all eight installed checks on the final pinned artifact and retain per-case results. Reverify a clean install and cold relaunch if the package changes.
+
+### Live AI: verify actual tool calls in the installed browser
+
+- [ ] Obtain approval for an isolated, supported test-provider account and model. Provision a fresh credential through the approved private setup; do not paste credentials into chat, source, logs, or artifacts. Use synthetic data and a disposable profile only.
+- [ ] From the built-in Dexi sidebar, make ordinary natural-language requests, not exact command templates. Verify that real provider tool calls are dispatched and that the UI and stored result agree before treating the assistant's confirmation as evidence.
+- [ ] Create a task with a title, high priority, and a due date/time; verify it appears in Tasks with the correct local time. Use a follow-up request to update it and check there is no duplicate.
+- [ ] Start a Focus/Pomodoro session with custom work and break durations, music, and blocked sites. Verify countdown, state and controls in the native UI. Verify the configured blocking activates and clears when the session ends. Use dedicated test domains.
+- [ ] Generate a report; check the created report, formatting, and persistence after reopening. Check other advertised tools supported by this build, including History and Settings/theme; verify correct scope and confirmation where required. Record unsupported or untested capabilities separately.
+- [ ] Test a provider error and cancellation; confirm truthful status, no unintended or duplicate changes on retry, and no credentials in evidence. Record platform, exact installer, model, masked/sanitized results, and separate pass/fail/not-run counts.
+
+## Windows installer and updater
+
+### 1. Correct Windows download
+
+Use the retained private Library copy of the following artifact.
+
+- [GitHub Actions run 50686175089](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50686175089)
+- [Artifact 17390710398](https://github.com/DarrelX4739/Dexerion_Source/actions/runs/50686175089/artifacts/17390710398)
+- Artifact name `qa-package-windows-50686175089`
+- Installer filename `Dexerion-Setup-Branded.exe`
+- Application version `1.0.0`
+- Application commit `854d834a311741c6dbd2f3d4154d3f6958a323fd`
+- Application tree `c252b6b8c5c219a08e819df0f0598db08d5d6ebd`
+- Workflow commit `7089520fc83cb052ac41c5a7c26658a7b87e6c83`
+- Workflow tree `0cecee682b1801fcb5d776abde79f616fba98686`
+
+**Original ZIP — 128,588,092 bytes**
+
+```text
+7d104a6bde2119b6543a0532585729b55af5a26b6ffd388f46fa037f7dcc94f1
+```
+
+**Dexerion-Setup-Branded.exe — 128,583,680 bytes**
+
+```text
+94f28cfd331ae2b3a383439d5d97734c0f28aac6e773a1964db86f94fdd7df1e
+```
+
+- [ ] Verify the Library copy using `Get-FileHash -Algorithm SHA256` or the supplied offline verifier.
+- [ ] Stop if either hash differs.
+- [ ] Avoid the historical public Latest link and `Main_Exe_Dexerion.exe`.
+- [ ] Preserve the original ZIP and its provenance receipts.
+
+The diagnostic ZIP and embedded EXE hashes were independently verified. The original GitHub artifact expired on December 21, 2026 at 22:07 UTC; use the owner's retained verified copy for private QA.
+
+**This package is unsigned and update-disabled. Do not distribute it as production software or use it for signed acceptance.**
+
+### 2. Trusted Windows signing
+
+- [ ] Authorize an existing publicly trusted Windows code-signing provider and isolated signing environment.
+- [ ] Use the approved non-exportable hardware-backed signing identity.
+- [ ] Follow the pinned [Windows signing operator guide](https://github.com/DarrelX4739/Dexerion_Source/blob/854d834a311741c6dbd2f3d4154d3f6958a323fd/docs/WINDOWS_SIGNING.md).
+- [ ] Configure the approved public selectors in the restricted signing environment.
+
+| Configuration | Purpose |
+|---|---|
+| `DEX_WINDOWS_SIGNING_THUMBPRINT` | Approved certificate selector |
+| `DEX_WINDOWS_PUBLISHER_SHA256` | Independently verified publisher fingerprint |
+| `DEX_WINDOWS_TIMESTAMP_URL` | Approved timestamp authority |
+
+- [ ] Rebuild the exact approved source through the documented `-SignRelease` procedure.
+- [ ] Require trusted signatures on the browser, generated uninstaller, embedded NSIS and branded wrapper.
+- [ ] Record fresh signed hashes and complete provenance.
+- [ ] Keep private keys, PFX files, passwords and credentials outside chat, source and artifacts.
+
+Before installation, check every signed executable on a clean Windows system.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath $file
+Get-AuthenticodeSignature -LiteralPath $file
+signtool verify /pa /all /tw /v $file
+```
+
+Require valid Authenticode, an approved publisher fingerprint, trusted certificate chain, valid timestamp and exact expected hash. Stop on any mismatch.
+
+### 3. Windows 10 and 11 acceptance
+
+Use clean authorized x64 desktop snapshots and disposable user profiles. Reset the snapshot before each case.
+
+| Test | Expected result |
+|---|---|
+| [ ] Windows 10 — Finish checked | Exactly one visible, usable browser launches |
+| [ ] Windows 10 — Finish unchecked | No automatic launch. Manual launch succeeds |
+| [ ] Windows 11 — Finish checked | Exactly one visible, usable browser launches |
+| [ ] Windows 11 — Finish unchecked | No automatic launch. Manual launch succeeds |
+
+For every case:
+
+- [ ] Verify signed package identity before starting.
+- [ ] Check graphical installation, destination, progress, keyboard navigation and completion.
+- [ ] Verify installed executable and application archive hashes.
+- [ ] Verify Start menu and desktop shortcuts.
+- [ ] Quit completely and independently relaunch.
+- [ ] Open local links and HTML files.
+- [ ] Verify ordinary browsing, downloads, tabs, history, bookmarks and Settings.
+- [ ] Verify default-browser changes require consent.
+- [ ] Exercise cancellation, launch failure, retry and crash recovery.
+- [ ] Test repair, upgrade and uninstall/reinstall using synthetic profile data.
+- [ ] Confirm retained data under `%APPDATA%\Dexerion`.
+- [ ] Test approved installation scopes and declined elevation.
+
+Hosted Windows Server packaging does not satisfy these four client tests.
+
+### 4. Private signed updater acceptance
+
+Required prerequisites:
+
+- [ ] Existing authorized independent Ed25519 signing operator.
+- [ ] Isolated HTTPS staging route supported by the client.
+- [ ] Exact trusted, enrolled baseline installer.
+- [ ] Exact trusted newer installer.
+- [ ] Verified signed manifest.
+- [ ] Known-good recovery installer and disposable snapshots.
+
+The present client uses fixed GitHub Releases routes. A separately reviewed staging capability is required unless an existing supported isolated route can be demonstrated. Do not redirect production requests or change certificate trust.
+
+Verify each baseline and target against its receipt.
+
+- [ ] Correct embedded `update-build-info.json`.
+- [ ] Approved public verification identity.
+- [ ] Correct source commit and application version.
+- [ ] Positive build identifier.
+- [ ] Schema 1 and stable channel.
+- [ ] Valid manifest signature and expiration.
+- [ ] Distinct approved target source.
+- [ ] Strictly higher build number and numeric release version.
+- [ ] Correct release tag, Windows x64 platform, installer filename, size and SHA-256.
+
+The client checks source inequality. Independently establish that the target is the approved successor.
+
+**Success cases**
+
+- [ ] Startup discovery and manual update check.
+- [ ] Disabled automatic checking respected.
+- [ ] Not now downloads nothing.
+- [ ] Update now downloads and verifies the complete installer.
+- [ ] Unsaved work can prevent shutdown.
+- [ ] Exactly one updater takes ownership.
+- [ ] Existing installation is updated in place.
+- [ ] Exactly one visible browser restarts.
+- [ ] New version and installed hashes match.
+- [ ] User data remains intact.
+- [ ] Subsequent cold launch succeeds without a duplicate update offer.
+
+**Failure and recovery cases**
+
+- [ ] Cancel during download.
+- [ ] Interrupted download followed by successful retry.
+- [ ] Corrupt package or incorrect size.
+- [ ] Invalid or expired signed metadata.
+- [ ] Incorrect platform or channel.
+- [ ] Older or equal version/build refusal.
+- [ ] Failed updater launch.
+- [ ] Interrupted native replacement.
+- [ ] Failed browser restart.
+- [ ] Verified recovery using the authenticated known-good installer.
+
+Anti-downgrade protection does not establish automatic rollback. The documented recovery route includes manual authenticated reinstallation into the original location. Verify the actual files and preserved profile after failure.
+
+### 5. Evidence to send Dexi
+
+- [ ] Windows version, architecture and snapshot identifiers.
+- [ ] Exact artifact and run links.
+- [ ] Source, tooling and workflow identities.
+- [ ] Installer and installed-file hashes.
+- [ ] Signature, publisher and timestamp verification results.
+- [ ] Finish checkbox selections and observed launch counts.
+- [ ] Sanitized installation and browser screenshots.
+- [ ] Baseline and target update identities.
+- [ ] Manifest digest and verification outcome.
+- [ ] Consent, cancellation, restart and recovery results.
+- [ ] Before-and-after synthetic profile comparisons.
+- [ ] Separate pass, failure, skipped and not-run totals.
+
+Exclude credentials, private keys, tokens, browser profiles and raw environment dumps.
+
+**Current result — HOLD.** Twenty offline checks passed. Native Windows acceptance, trusted signing, signed staging and actual post-install recovery remain outstanding.
+### Final release decision
+
+- [ ] Review evidence against the exact artifacts intended for distribution. Do not substitute hosted package builds for native desktop acceptance, offline mocks for the live provider, or unsigned diagnostics for trusted signed installers.
+- [ ] Keep the release on hold until required Windows, updater, Linux, and live AI acceptance is recorded or the owner explicitly revises the supported release scope. Verify production downloads only point to approved artifacts. This checklist does not authorize publication.
+
+## Existing engineering backlog
+
 Goal: add useful scTerra features without increasing startup, memory or install costs unnecessarily. Keep AI and VPN feature work out of scope. Keep existing AI functionality and fix regressions when needed, but do not add new AI features. Work only in the Dexerion fork.
 
 ## Hands-on test feedback
