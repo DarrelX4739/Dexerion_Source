@@ -8728,6 +8728,7 @@ function createBrowser({ profile, extensions, permissions, sessionModule, ai, up
     if (typeof action === 'string' && action.startsWith('graphics-')) return;
     closeOptionsMenu(st, true, action === null);
     if (action === 'bookmark') st.win.webContents.send('dex:menu', action, 'explicit-bookmark-choice');
+    else if (action === 'settings') st.win.webContents.send('dex:menu', action, 'explicit-settings-choice');
     else if (picked) st.win.webContents.send('dex:menu', action);
   });
   ipcMain.handle('dex:command-palette-visible', (e, visible, invocationOrRestore) => {

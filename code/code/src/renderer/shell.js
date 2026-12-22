@@ -2332,9 +2332,11 @@ function menuAction(m, invocation) {
   // openCommands itself ignores duplicates while the dialog is already open.
   const now = Date.now();
   const focusCommand = m === 'focus-url' || m === 'tab-search' || m === 'command-palette';
-  // An explicit menu or palette choice is delivered once. Keep its bookmark
-  // action independent of the shortcut guard, including across rapid tab switches.
-  if (m !== 'bookmark' || invocation !== 'explicit-bookmark-choice') {
+  // Separate native Settings selections are delivered once each, even when
+  // the user reopens the menu quickly. Preserve the shortcut guard state.
+  const explicitChoice = (m === 'bookmark' && invocation === 'explicit-bookmark-choice') ||
+    (m === 'settings' && invocation === 'explicit-settings-choice');
+  if (!explicitChoice) {
     if (!focusCommand && m === lastAct && now - lastActT < 350) return;
     lastAct = m; lastActT = now;
   }
