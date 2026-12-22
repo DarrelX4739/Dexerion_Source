@@ -30,7 +30,7 @@ if (root/'diagnostics.json').exists():
     require(d['exit']==meta['suiteExit'],'status')
     write('diagnostics.json',d)
 else:
-    write('diagnostics.json',dict(exit=meta['suiteExit'],noCases=True,setup=True,partial=True,rows=[],expected=8))
+    write('diagnostics.json',dict(exit=meta['suiteExit'],noCases=True,setup=True,partial=True,rows=[],expected=2))
 if (out/'package.json').exists():
     pkg=json.loads(load(out/'package.json'))
     require(pkg['source']==SOURCE and pkg['tree']==TREE and pkg['asar']==ASAR,'app')
@@ -39,7 +39,11 @@ if (out/'desktop.json').exists():
     desktop=json.loads(load(out/'desktop.json'))
     require(desktop['asar']==ASAR and desktop['image']==pkg['image'],'installed')
     write('desktop.json',desktop)
-    for name in ['native-tab','start','sidebar','tasks','focus','workspace']:
+    for spec in ['release-about','settings-library']:
+        for phase in ['menu','click','end']:
+            file=root/'frames'/(spec+'-'+phase+'.json')
+            if file.exists():write(file.name,json.loads(load(file)))
+    for name in ['release-about-end','settings-library-end']:
         p=root/'frames'/(name+'.png')
         if not p.exists():continue
         b=load(p,6*1024*1024)

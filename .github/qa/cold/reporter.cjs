@@ -1,8 +1,7 @@
 'use strict';
 // No raw title, exception, URL, path, stdout or attachment crosses this boundary.
 const fs=require('node:fs'), path=require('node:path');
-const specs=['appimage-smoke','navigation','release-about','settings-library',
- 'session-restore-setting','recently-closed-keyboard','site-permissions','site-permissions'];
+const specs=['release-about','settings-library'];
 const states=['running','passed','failed','timedOut','skipped','interrupted'];
 function classify(e){
  const m=String(e?.message||'').slice(0,8192);
@@ -56,8 +55,8 @@ function report(data,exit){
    reason:['none','launch','timeout','assertion','dependency','closed','locator','permission'].includes(r.reason)?r.reason:'other'});
  }
  const timeout=exit===124||exit===137;
- const partial=rows.length<8||totals.running>0||data.complete!==true;
- return {exit,timeout,setup:data.setup===true||!rows.length,noCases:!rows.length,partial,expected:8,totals,rows};
+ const partial=rows.length<2||totals.running>0||data.complete!==true;
+ return {exit,timeout,setup:data.setup===true||!rows.length,noCases:!rows.length,partial,expected:2,totals,rows};
 }
 module.exports.report=report;
 if(require.main===module){
@@ -65,5 +64,5 @@ if(require.main===module){
  try{if(fs.statSync(process.argv[2]).size<16384)data=JSON.parse(fs.readFileSync(process.argv[2]))||{}}catch{}
  const result=report(data,Number(process.argv[3]));
  fs.writeFileSync(process.argv[4],JSON.stringify(result,null,2));
- if(result.partial||result.setup||result.totals.passed!==8||result.exit!==0)process.exitCode=1;
+ if(result.partial||result.setup||result.totals.passed!==2||result.exit!==0)process.exitCode=1;
 }

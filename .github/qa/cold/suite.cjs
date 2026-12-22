@@ -12,7 +12,16 @@ function stage(build,dest){
   }
   fs.copyFileSync(p.join(build,'e2e/app.js'),p.join(dest,'original.cjs'));
   fs.copyFileSync(p.join(__dirname,'launch.cjs'),p.join(dest,'app.js'));
-  for(const f of ['reporter.cjs','tour.cjs']) fs.copyFileSync(p.join(__dirname,f),p.join(dest,f));
+  for(const f of ['reporter.cjs','observe.cjs']) fs.copyFileSync(p.join(__dirname,f),p.join(dest,f));
+  for(const name of ['release-about','settings-library']){
+    const file=p.join(dest,name+'.spec.js');
+    const hook=phase=>"await require('./observe.cjs')(app,win,'"+name+"','"+phase+"').catch(()=>{});";
+    const text=fs.readFileSync(file,'utf8').replace("clickOption(app, 'settings')","clickOption(app,'settings')")
+      .replace('expect(await clickOption',hook('menu')+'expect(await clickOption')
+      .replace("clickOption(app,'settings')).toBe(true);","clickOption(app,'settings')).toBe(true);"+hook('click'))
+      .replace('  } finally {','  } finally {'+hook('end'));
+    fs.writeFileSync(file,text);
+  }
   fs.writeFileSync(p.join(dest,'playwright.config.js'),"module.exports={testDir:'.',workers:1,timeout:300000,retries:0,expect:{timeout:15000},use:{trace:'off'},reporter:[['json'],['./reporter.cjs']]};\n");
 }
 function summarize(doc){

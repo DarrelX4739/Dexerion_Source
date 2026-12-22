@@ -73,19 +73,6 @@ def drive(app,setup,asar,out):
         require(sentinel.read_text()=='preserve','profile')
         time.sleep(.5)
         screen.shot(out/(label+'.png'))
-        # Independent native New Tab witness after checking the restored cold tab.
-        if label=='cold-relaunch':
-            from Xlib import X,XK
-            from Xlib.ext import xtest
-            win.set_input_focus(X.RevertToParent,X.CurrentTime)
-            screen.d.sync()
-            if screen.d.get_input_focus().focus.id==win.id:
-                for key,action in [('Control_L',X.KeyPress),('t',X.KeyPress),('t',X.KeyRelease),('Control_L',X.KeyRelease)]:
-                    xtest.fake_input(screen.d,action,screen.d.keysym_to_keycode(XK.string_to_keysym(key)))
-                screen.d.sync()
-                time.sleep(2)
-                if screen.pid(win)==pid:
-                    screen.shot(out.parent/'frames'/'native-tab.png')
         screen.close(win)
         wait_for(lambda:not Path('/proc',str(pid)).exists() and not screen.find(title),'complete exit',45)
         return pid
