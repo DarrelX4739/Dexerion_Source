@@ -41,6 +41,11 @@ module.exports=async function observe(app,win,label,phase){
    return {count:windows.length,owner:id,children:children.length,views};
   },ownerId));
  }catch{doc.incomplete=true}
+ if(label==='settings-library' && phase==='menu'){
+  const previous=fs.existsSync(base+'.json')?JSON.parse(fs.readFileSync(base+'.json','utf8')).choices:[];
+  const elapsed=await win.evaluate(()=>lastAct==='settings'?Math.min(60000,Math.max(0,Date.now()-lastActT)):null);
+  doc.choices=[...previous,{elapsed,insideGuard:elapsed!==null && elapsed<350}].slice(-6);
+ }
  fs.writeFileSync(base+'.json',JSON.stringify(doc));
  if(phase==='end')require('child_process').execFileSync('python3',['-B',process.env.SHOT,base+'.png']);
 };

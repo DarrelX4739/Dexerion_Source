@@ -18,7 +18,7 @@ jobs:
       github.repository == 'DarrelX4739/Dexerion_Source' &&
       github.event.repository.private == false &&
       github.event_name == 'workflow_dispatch' && github.run_attempt == 1 &&
-      github.ref == 'refs/heads/review/linux-settings-verify-854d834-20261222' &&
+      github.ref == 'refs/heads/review/linux-settings-cadence-854d834-20261222' &&
       inputs.review_sha == github.sha
     runs-on: ubuntu-22.04
     timeout-minutes: 50
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 6
+          fetch-depth: 7
           persist-credentials: false
           path: review
       - name: Verify workflow, parent and standard runner
@@ -43,13 +43,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" == github-hosted/Linux/X64 && "$EUID" != 0 ]]
-          [[ "$GITHUB_REF" == refs/heads/review/linux-settings-verify-854d834-20261222 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == refs/heads/review/linux-settings-cadence-854d834-20261222 && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$REVIEW_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$REVIEW_SHA" ]]
           [[ "$REVIEW_TREE" =~ ^[a-f0-9]{40}$ && "$(git rev-parse 'HEAD^{tree}')" == "$REVIEW_TREE" ]]
-          [[ "$(git show -s --format=%P HEAD)" == c877a8608e72535d9ee68ed6d287c98200ca2d57 ]]
-          [[ "$(git rev-parse 'HEAD^1^{tree}')" == acb6a2278021c2298c1ad60fc6755f7dcebe4b03 ]]
-          [[ "$(git show -s --format=%P HEAD~3)" == "$APP_SHA" && "$(git rev-parse 'HEAD~4^{tree}')" == "$APP_TREE" ]]
-          git diff --quiet HEAD^ HEAD -- . ':!.github/qa/cold' ':!.github/workflows/release.yml' ':!code/build/e2e/settings-section.js' ':!code/build/e2e/settings-library.spec.js' ':!code/build/e2e/release-about.spec.js' ':!code/build/scripts/test-settings-section-links.cjs'
+          [[ "$(git show -s --format=%P HEAD)" == c8abfdcc37992638a4ce84225f834cd253a7738f ]]
+          [[ "$(git rev-parse 'HEAD^1^{tree}')" == ce2f9ad3f8fcc4635247fc1f4d815c874712ee95 ]]
+          [[ "$(git show -s --format=%P HEAD~4)" == "$APP_SHA" && "$(git rev-parse 'HEAD~5^{tree}')" == "$APP_TREE" ]]
+          git diff --quiet HEAD^ HEAD -- . ':!.github/qa/cold' ':!.github/workflows/release.yml' ':!code/build/e2e/settings-choice-ready.js' ':!code/build/e2e/settings-library.spec.js' ':!code/build/scripts/test-settings-choice.cjs'
           git status --porcelain | diff - /dev/null
           for tool in python3 Xvfb xvfb-run xauth gio unshare jq; do command -v "$tool" >/dev/null; done
           unshare --user --map-root-user --pid --fork true
@@ -93,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         if: always() && steps.receipts.outcome == 'success'
         with:
-          name: settings-verify-854d834-${{ github.run_id }}
+          name: settings-cadence-854d834-${{ github.run_id }}
           path: ${{ runner.temp }}/qa/safe/
           if-no-files-found: error
           compression-level: 0

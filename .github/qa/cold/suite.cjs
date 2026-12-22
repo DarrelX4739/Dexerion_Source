@@ -6,7 +6,7 @@ const names=['appimage-smoke','navigation','release-about','settings-library',
 function stage(build,dest){
   fs.mkdirSync(dest);
   fs.symlinkSync(p.resolve(build,'node_modules'),p.join(dest,'node_modules'),'dir');
-  const revised=['settings-section.js','release-about.spec.js','settings-library.spec.js'];
+  const revised=['settings-choice-ready.js','settings-section.js','release-about.spec.js','settings-library.spec.js'];
   for (const file of [...revised,'options-menu-fixture.js','trusted-view-input.js','popup-window-fixture.js',
         ...names.map(n=>n+'.spec.js')]) {
     const source=revised.includes(file) ? p.resolve(__dirname,'../../../code/build/e2e')
@@ -20,7 +20,7 @@ function stage(build,dest){
     const file=p.join(dest,name+'.spec.js');
     const hook=phase=>"await require('./observe.cjs')(app,win,'"+name+"','"+phase+"').catch(()=>{});";
     const text=fs.readFileSync(file,'utf8').replace("clickOption(app, 'settings')","clickOption(app,'settings')")
-      .replace('expect(await clickOption',hook('menu')+'expect(await clickOption')
+      .replace(/await expect\.poll\(\(\) => win.evaluate\(settingsChoiceReady\)\)|expect\(await clickOption/, match=>hook('menu')+match)
       .replace("clickOption(app,'settings')).toBe(true);","clickOption(app,'settings')).toBe(true);"+hook('click'))
       .replace('  } finally {','  } finally {'+hook('end'));
     fs.writeFileSync(file,text);

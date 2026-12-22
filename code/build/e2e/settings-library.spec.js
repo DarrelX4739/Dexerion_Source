@@ -1,5 +1,6 @@
 'use strict';
 const { test, expect } = require('@playwright/test');
+const settingsChoiceReady = require('./settings-choice-ready');
 const settingsSection = require('./settings-section');
 const fs = require('node:fs/promises');
 const { launchDexerion } = require('./app');
@@ -47,6 +48,7 @@ test('Settings exposes the library and privacy destinations removed from Options
     for(const [id,url] of locations){
       await menu.click();
       await expect.poll(() => optionsEval(app,'Boolean(document.querySelector(\'[data-m="settings"]\'))')).toBe(true);
+      await expect.poll(() => win.evaluate(settingsChoiceReady)).toBe(true);
       expect(await clickOption(app,'settings')).toBe(true);
       await expect.poll(active).toMatch(/^dexerion:\/\/settings\/?$/);
       await expect.poll(() => readSettings(`Boolean(document.querySelector(${JSON.stringify(settingsSection(id))}))`)).toBe(true);
